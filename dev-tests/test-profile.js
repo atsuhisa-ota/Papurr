@@ -79,8 +79,8 @@ const hit = (p) => ({ id: p.recid, metadata: { control_number: Number(p.recid), 
     assert.ok(!full.includes("<p>") && !/>>>\s*and reveal/.test(full), "markup and marker look-alikes in an abstract are removed");
     const titles = build({ author, papers, level: "title", add: [], exclude: [], previous: null, reactions: [] });
     assert.ok(!titles.includes("Abstract:") && titles.includes("Paper 1") && titles.includes("Topics the researcher wants emphasized: (none)"));
-    const upd = build({ author, papers: [papers[0]], level: "abstract", add: [], exclude: [], previous: { summary: "Works on qubits.", keywords: ["qubits", "GW"] }, reactions: [{ id: "2610.1", title: "Nice", value: "interested" }, { id: "2610.2", title: "Dull", value: "not" }] });
-    assert.ok(upd.includes("Task: UPDATE") && upd.includes("<<<PREVIOUS PROFILE") && upd.includes("Works on qubits.") && upd.includes("Interested in: arXiv:2610.1 Nice") && upd.includes("Not interested in: arXiv:2610.2 Dull"));
+    const upd = build({ author, papers: [papers[0]], level: "abstract", add: [], exclude: [], previous: { summary: "Works on qubits.", keywords: ["qubits", "GW"] }, reactions: [{ id: "2610.1", title: "Nice", value: "interested" }, { id: "2610.2", title: "Dull", value: "not" }, { id: "2610.3", title: "Half", value: "some" }] });
+    assert.ok(upd.includes("Task: UPDATE") && upd.includes("<<<PREVIOUS PROFILE") && upd.includes("Works on qubits.") && upd.includes("Interested in: arXiv:2610.1 Nice") && upd.includes("Not interested in: arXiv:2610.2 Dull") && upd.includes("Only partly interested in: arXiv:2610.3 Half"));
     const long = build({ author, papers: [paper(3, "2026-01-01", { abstract: "x".repeat(5000) })], level: "abstract", add: [], exclude: [], previous: null, reactions: [] });
     assert.ok(long.length < 3000, "a long abstract is cut: " + long.length);
   });

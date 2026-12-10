@@ -20,7 +20,7 @@ const inManifest = [];
   else if (o && typeof o === "object") Object.values(o).forEach(walk);
   else if (typeof o === "string" && /\.(js|html|png|svg|css)$/.test(o)) inManifest.push(o);
 })(manifest);
-t("the version is three numbers (Chrome takes digits and dots only) and starts with 0 while Papurr is in its 0.x phase", /^0\.\d+\.\d+$/.test(manifest.version), manifest.version);
+t("the version is three numbers (Chrome takes digits and dots only); 1.x since the release of 2026-12-11", /^1\.\d+\.\d+$/.test(manifest.version), manifest.version);
 t("every file named in the manifest exists", inManifest.length > 3 && inManifest.every(exists), inManifest.filter((f) => !exists(f)).join(", "));
 
 const bg = fs.readFileSync(path.join(ext, "background.js"), "utf8");
@@ -36,7 +36,7 @@ const styles = fs.readFileSync(path.join(ext, "style.css"), "utf8");
 const media = styles.slice(styles.indexOf("@media (prefers-color-scheme: dark)"));
 t("the system's dark mode applies only to the automatic theme (a chosen theme is never overridden)", /@media \(prefers-color-scheme: dark\) \{\s*:root:not\(\[data-theme\]\)/.test(media) && !/:not\(\[data-theme="light"\]\)/.test(styles));
 const themes = [...fs.readFileSync(path.join(ext, "theme.js"), "utf8").match(/const THEMES = \[([^\]]+)\]/)[1].matchAll(/"([a-z]+)"/g)].map((m) => m[1]).filter((t) => t !== "auto" && t !== "light"); // (light is the stylesheet's base colours)
-t("every theme offered has its colours in the stylesheet", themes.length === 5 && themes.every((th) => styles.includes(':root[data-theme="' + th + '"]')), themes.filter((th) => !styles.includes(':root[data-theme="' + th + '"]')).join());
+t("every theme offered has its colours in the stylesheet", themes.length === 13 && themes.every((th) => styles.includes(':root[data-theme="' + th + '"]')), themes.filter((th) => !styles.includes(':root[data-theme="' + th + '"]')).join());
 // arXiv's API is asked only through arxivApiFetch (one request at a time, 3 s apart, for all pages together).
 const direct = fs.readdirSync(ext).filter((f) => f.endsWith(".js")).flatMap((f) => fs.readFileSync(path.join(ext, f), "utf8").split("\n").map((line, i) => [f + ":" + (i + 1), line]))
   .filter(([, line]) => /(^|[^A-Za-z])fetch\(/.test(line) && /export\.arxiv\.org|arxiv(Listing|IdList|Feed|Day)Url|id_list|api\/query/.test(line));
@@ -46,6 +46,6 @@ const helpIds = [...fs.readFileSync(path.join(ext, "help.js"), "utf8").matchAll(
 const withHeader = ["library.html", "today.html", "note.html", "options.html", "help.html"];
 t("every page with the header links to Help", withHeader.every((f) => fs.readFileSync(path.join(ext, f), "utf8").includes('href="help.html" data-i18n="lib.help"')), withHeader.filter((f) => !fs.readFileSync(path.join(ext, f), "utf8").includes('href="help.html"')).join());
 const anchors = [...fs.readFileSync(path.join(ext, "options.html"), "utf8").matchAll(/href="help\.html#([a-z]+)"/g)].map((m) => m[1]);
-t("every \"?\" link in Settings opens a Help section that exists (7 sections)", anchors.length === 7 && anchors.every((a) => helpIds.includes(a)), anchors.filter((a) => !helpIds.includes(a)).join() + " / " + helpIds.join());
+t("every \"?\" link in Settings opens a Help section that exists (10 sections)", anchors.length === 10 && anchors.every((a) => helpIds.includes(a)), anchors.filter((a) => !helpIds.includes(a)).join() + " / " + helpIds.join());
 console.log(results.join("\n"));
 process.exitCode = failed ? 1 : 0;

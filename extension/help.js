@@ -2,16 +2,18 @@
 // says how they are arranged. In a text, **bold** and `code` are shown as such (built as elements, never as HTML).
 const HELP_SECTIONS = [
   ["start", "help.start.t", [["ol", ["help.start.1", "help.start.2", "help.start.3"]], ["p", "help.start.4"]]],
-  ["folder", "help.folder.t", [["p", "help.folder.1"], ["p", "help.folder.2"], ["p", "help.folder.3"], ["p", "help.folder.4"]]],
-  ["library", "help.library.t", [["ul", ["help.library.1", "help.library.2", "help.library.3", "help.library.4", "help.library.5"]]]],
+  ["folder", "help.folder.t", [["p", "help.folder.1"], ["p", "help.folder.2"], ["p", "help.folder.3"], ["p", "help.folder.4"], ["p", "help.folder.5"]]],
+  ["library", "help.library.t", [["ul", ["help.library.1", "help.library.2", "help.library.3", "help.library.6", "help.library.7", "help.library.9", "help.library.11", "help.library.10", "help.library.4", "help.library.5", "help.library.8"]]]],
   ["notes", "help.notes.t", [["p", "help.notes.1"], ["p", "help.notes.2"]]],
   ["import", "help.import.t", [["p", "help.import.1"], ["ol", ["help.import.2", "help.import.3"]], ["p", "help.import.4"]]],
-  ["today", "help.today.t", [["p", "help.today.1"], ["p", "help.today.2"], ["p", "help.today.3"], ["p", "help.today.4"]]],
-  ["inspire", "help.inspire.t", [["p", "help.inspire.1"]]],
+  ["today", "help.today.t", [["p", "help.today.1"], ["p", "help.today.4", "help.today.8", "help.today.9", "help.today.10", "help.today.11", "help.today.12"]]],
   ["sites", "help.sites.t", [["p", "help.sites.1"], ["p", "help.sites.2"], ["p", "help.sites.3"]]],
-  ["openwith", "help.openwith.t", [["p", "help.openwith.1"], ["ul", ["help.openwith.6", ["help.openwith.7", ["help.openwith.2", "help.openwith.3", "help.openwith.4"]]]], ["p", "help.openwith.5"]]],
+  ["openwith", "help.openwith.t", [["p", "help.openwith.1"], ["ul", ["help.openwith.6", ["help.openwith.7", ["help.openwith.2", "help.openwith.3", "help.openwith.4"]]]], ["p", "help.openwith.5"], ["p", "help.openwith.8"]]],
   ["ai", "help.ai.t", [["p", "help.ai.1"], ["ol", ["help.ai.2", "help.ai.3", "help.ai.4", "help.ai.5"]], ["p", "help.ai.6"], ["p", "help.ai.7"]]],
   ["privacy", "help.privacy.t", [["p", "help.privacy.1"], ["p", "help.privacy.2"]]],
+  ["update", "help.update.t", [["p", "help.update.1"]]],
+  ["problem", "help.problem.t", [["p", "help.problem.1"]]],
+  ["developers", "help.dev.t", [["p", "help.dev.1"]]],
   ["limits", "help.limits.t", [["p", "help.limits.1"]]],
 ];
 
@@ -75,6 +77,7 @@ async function showHelp() {
     section.append(h, ...blocks.map(block));
     main.append(section);
   }
+  pageToc([...main.querySelectorAll("section")]);
   if (location.hash) {
     const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
     if (target) target.scrollIntoView();

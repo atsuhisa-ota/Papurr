@@ -1,3 +1,69 @@
+// ---- Never wait for ever ----
+// The browser, the disk (a cloud folder), the network or the helper may simply not answer: no error, no result. Every
+// page must then say what is going on instead of staying on "Loading...". (Seen on a Mac after a restart: the
+// permission question about the stored folder handle was never answered; choosing the folder again helped.)
+// Only waiting is limited. A write to a file is never abandoned half-way.
+const waitMs = (name, usual) => (typeof window !== "undefined" && window.PAPURR_WAITS && window.PAPURR_WAITS[name]) || usual; // (tests shorten the waits)
+
+class StalledError extends Error {
+  constructor(message) { super(message); this.name = "StalledError"; }
+}
+
+// `promise`, or a StalledError with `message` if it has not settled within `ms`.
+function answerWithin(promise, ms, message) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new StalledError(message)), ms);
+    Promise.resolve(promise).then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      (e) => { clearTimeout(timer); reject(e); },
+    );
+  });
+}
+
+// The state of the permission for the papers folder ("granted" | "prompt" | "denied"). Pages never call queryPermission
+// themselves. The stored handle is kept: only the user replaces it (Settings → Choose folder).
+const folderPermission = (dir) => answerWithin(dir.queryPermission({ mode: "readwrite" }), waitMs("permission", 8000), tr("folder.stalled"));
+
+// While `promise` (a read from the folder, which a cloud service may have to download first) takes long, a note on the
+// page says so. The wait itself goes on.
+async function noteSlowRead(promise, name) {
+  if (typeof document === "undefined" || !document.body || !document.createElement) return promise;
+  let note = null;
+  const timer = setTimeout(() => {
+    note = document.createElement("div");
+    note.className = "slow-note";
+    note.setAttribute("role", "status");
+    note.textContent = tr("folder.slow", { name });
+    document.body.append(note);
+  }, waitMs("slow", 6000));
+  try {
+    return await promise;
+  } finally {
+    clearTimeout(timer);
+    if (note) note.remove();
+  }
+}
+
+// fetch with limits: for the answer to start (`startMs`) and for the whole transfer (`totalMs`, which also ends a body
+// that stops half-way). The error names the site.
+async function fetchTimed(url, options, { startMs = 60000, totalMs = 600000 } = {}) {
+  if (typeof AbortController !== "function") return fetch(url, options);
+  const controller = new AbortController();
+  const message = () => tr("net.noanswer", { host: (/\/\/([^\/?#]+)/.exec(String(url)) || [])[1] || String(url) });
+  const total = setTimeout(() => controller.abort(new StalledError(message())), waitMs("netTotal", totalMs));
+  if (total && total.unref) total.unref(); // (node, in the tests)
+  try {
+    return await answerWithin(fetch(url, { ...options, signal: controller.signal }), waitMs("net", startMs), message());
+  } catch (e) {
+    clearTimeout(total);
+    if (e instanceof StalledError) controller.abort(e);
+    throw e;
+  }
+}
+
+// A message to the helper program, which may hang (e.g. while searching a slow disk for the folder).
+const askNative = (message, ms = 150000) => answerWithin(chrome.runtime.sendNativeMessage(NATIVE_HOST, message), waitMs("helper", ms), tr("helper.noanswer"));
+
 // Shared helpers for remembering the chosen papers folder inside the browser.
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -19,12 +85,15 @@ async function saveDir(handle) {
 }
 
 async function loadDir() {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const req = db.transaction("kv").objectStore("kv").get("dir");
-    req.onsuccess = () => resolve(req.result || null);
-    req.onerror = () => reject(req.error);
-  });
+  const read = async () => {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const req = db.transaction("kv").objectStore("kv").get("dir");
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  };
+  return answerWithin(read(), waitMs("permission", 8000), tr("folder.stalled"));
 }
 
 // ---- Sites watched for arXiv PDF links ----
@@ -87,6 +156,33 @@ const BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const MAX_AUTHORS = 5;
 const UNVERSIONED = "unversioned";
 
+// Strip characters not allowed in file names (also replaces the "/" in old-style IDs like hep-th/9901001)
+const safeFileName = (s) => s.replace(/[\\/:*?"<>|\s]+/g, "_");
+
+async function writePdf(dir, name, blob) {
+  const fileHandle = await dir.getFileHandle(name, { create: true });
+  const writable = await fileHandle.createWritable();
+  await writable.write(blob);
+  await writable.close();
+  return fileHandle;
+}
+
+// A PDF already in the folder under the name Papurr would give the download (put there by hand, or by another program,
+// and not in the library yet): it is used as it is and never overwritten (it may carry the user's annotations).
+// Returns its handle, null if there is no such file; a file of that name that is not a PDF is left alone (error).
+async function existingPdf(dir, name, adopted) {
+  let handle;
+  try {
+    handle = await dir.getFileHandle(name);
+  } catch (e) {
+    if (e.name === "NotFoundError") return null;
+    throw e;
+  }
+  if ((await (await handle.getFile()).slice(0, 5).text()) !== "%PDF-") throw new Error(tr("dl.exists", { name }));
+  if (adopted) adopted();
+  return handle;
+}
+
 class IndexError extends Error {
   constructor(message, kind) {
     super(message);
@@ -147,7 +243,7 @@ function tidyEntry(entry) {
 // The text of a file in the papers folder, or null if there is no such file.
 async function readFileText(dir, name) {
   try {
-    return await (await (await dir.getFileHandle(name)).getFile()).text();
+    return await noteSlowRead((async () => (await (await dir.getFileHandle(name)).getFile()).text())(), name);
   } catch (e) {
     if (e.name === "NotFoundError") return null;
     throw e;
@@ -354,9 +450,29 @@ function arxivListingUrl(categories, start, count) {
     "&sortBy=submittedDate&sortOrder=descending&start=" + start + "&max_results=" + count;
 }
 
-// arXiv's feed of the latest announcement of the given categories (served by export.arxiv.org as well as rss.arxiv.org).
-// It lists exactly what arXiv announced: new submissions, cross-lists and replacements, as on arXiv's "new" pages.
-const arxivFeedUrl = (categories) => "https://export.arxiv.org/rss/" + categories.map(encodeURIComponent).join("+");
+// arXiv's feed of the latest announcement of the given categories. It lists exactly what arXiv announced: new submissions,
+// cross-lists and replacements, as on arXiv's "new" pages. rss.arxiv.org is arXiv's feed address (covered by its API terms);
+// export.arxiv.org serves the same feed and is asked only when the first one fails: arXiv limits each address on its own
+// ("Rate exceeded." from export.arxiv.org while rss.arxiv.org answered, author, 2026-12-04).
+const ARXIV_FEED_BASES = ["https://rss.arxiv.org/rss/", "https://export.arxiv.org/rss/"];
+const arxivFeedUrl = (categories, base = ARXIV_FEED_BASES[0]) => base + categories.map(encodeURIComponent).join("+");
+// The feed's text, from the first address that gives one; else the last failure (it says what the API, on the same
+// server as the second address, would answer now).
+async function arxivFeedText(categories) {
+  let failure = null;
+  for (const base of ARXIV_FEED_BASES) {
+    try {
+      const res = await arxivApiFetch(arxivFeedUrl(categories, base));
+      if (!res.ok) throw arxivError(res);
+      const text = await res.text();
+      if (!/<rss[\s>]/.test(text)) throw new Error(tr("arxiv.badanswer")); // (a web page, or nothing: not an empty list)
+      return text;
+    } catch (e) {
+      failure = e;
+    }
+  }
+  throw failure;
+}
 
 // The API query for given arXiv ids (the feed has no submission times; the API gives the same fields as the listing).
 const arxivIdListUrl = (ids) => "https://export.arxiv.org/api/query?id_list=" + ids.map(encodeURIComponent).join(",") + "&max_results=" + ids.length;
@@ -401,7 +517,7 @@ function parseArxivFeed(xmlText) {
     const authors = creators.split(/\s*,\s*/).map((a) => a.trim()).filter(Boolean);
     items.push({ id: id[1], type, version: version ? version[1] : null, title: text("title"),
       abstract: /Abstract:/.test(description) ? description.replace(/^[\s\S]*?Abstract:\s*/, "") : "", categories: [...item.querySelectorAll("category")].map((c) => c.textContent.trim()),
-      authors: authors.slice(0, 6), authorCount: authors.length });
+      authors: authors.slice(0, 6), names: authors.slice(0, 100), authorCount: authors.length });
   }
   return { date, items };
 }
@@ -421,6 +537,7 @@ function parseArxivListing(xmlText) {
       version: idMatch[2] ? "v" + idMatch[2] : null,
       title,
       authors: names.slice(0, 6),
+      names: names.slice(0, 100),
       authorCount: names.length,
       abstract: ((entry.querySelector("summary") || {}).textContent || "").replace(/\s+/g, " ").trim(),
       published: ((entry.querySelector("published") || {}).textContent || "").trim(),
@@ -439,6 +556,15 @@ function arxivSubmittedUrl(categories, fromMs, toMs, start, count) {
   return "https://export.arxiv.org/api/query?search_query=" + encodeURIComponent("(" + terms.join(" OR ") + ") AND submittedDate:[" + stamp(fromMs) + " TO " + stamp(toMs - 60000) + "]").replace(/%20/g, "+") +
     "&sortBy=submittedDate&sortOrder=descending&start=" + start + "&max_results=" + count;
 }
+
+// The site's name in the request log ("export.arxiv.org", "rss.arxiv.org").
+const hostOf = (url) => {
+  try {
+    return new URL(url).host;
+  } catch (e) {
+    return "arxiv";
+  }
+};
 
 // An error for a failed arXiv request; 429 / 503 mean that arXiv asks to slow down for a while.
 // arXiv's API terms: at most one request every three seconds, and one connection at a time, for the whole of Papurr
@@ -462,7 +588,24 @@ async function arxivApiFetch(url) {
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     const timer = controller && setTimeout(() => controller.abort(), 60000); // (a stuck connection must not block every later request)
     try {
-      return await fetch(url, controller ? { signal: controller.signal } : undefined);
+      const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+      // (arXiv answers "Rate exceeded." with 403 when it is asked too often from this network: a request to slow down,
+      // not a refusal of the connection)
+      if (res.status === 403) {
+        let body = "";
+        try {
+          body = await res.clone().text();
+        } catch (e) {} // (the answer is still the refusal it was)
+        res.rateLimited = /rate exceeded/i.test(body);
+      }
+      noteRequest(hostOf(url), res.rateLimited ? "403 rate exceeded" : res.status);
+      return res;
+    } catch (e) {
+      const timedOut = !!(e && e.name === "AbortError");
+      noteRequest(hostOf(url), timedOut ? "timeout" : "network");
+      const failure = new Error(tr(timedOut ? "net.timeout" : "net.network", { host: "arXiv" }));
+      failure.unreachable = true; // (nothing came back: asking the same site again at once would only repeat it)
+      throw failure;
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -471,7 +614,85 @@ async function arxivApiFetch(url) {
   return navigator.locks.request("papurr-arxiv-api", go);
 }
 
-const arxivError = (status) => new Error(tr(status === 429 || status === 503 ? "arxiv.busy" : "arxiv.reqfail", { status }));
+// `answer`: the response (or only its status number).
+function arxivError(answer) {
+  const status = typeof answer === "object" && answer ? answer.status : answer;
+  const limited = !!(answer && answer.rateLimited);
+  const e = new Error(limited ? tr("arxiv.busy", { status: "Rate exceeded" }) : failureText("arXiv", status) || tr("arxiv.reqfail", { status }));
+  e.status = Number(status);
+  e.rateLimited = limited;
+  return e;
+}
+
+// What is known about a refused or failed request, in plain words (null: nothing more to say than the number).
+// 429 / 503: the site asks to slow down; 403: the site refuses this connection (Papurr cannot change that); 5xx: its own problem.
+function failureText(host, status) {
+  const code = Number(status);
+  if (code === 429 || (code === 503 && host === "arXiv")) return tr(host === "arXiv" ? "arxiv.busy" : "prof.err.ratelimit", { status });
+  if (code === 403) return tr("net.refused", { host, status });
+  if (code >= 500) return tr("net.server", { host, status });
+  return null;
+}
+
+// "Where does it stop?": from the user's side outwards. Chrome itself cannot tell the computer's network from the router or the
+// provider (no ping, no DNS), so these are the steps it can see: the browser's own online flag, a site that is not arXiv
+// (INSPIRE), arXiv's web site, arXiv's API. The answer is a verdict key and the lines of what was seen.
+async function probe(url, ms = 8000) {
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = controller && setTimeout(() => controller.abort(), ms);
+  try {
+    const res = await fetch(url, controller ? { signal: controller.signal, cache: "no-store" } : { cache: "no-store" });
+    return String(res.status);
+  } catch (e) {
+    return e && e.name === "AbortError" ? "timeout" : "network";
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+const probeReached = (r) => /^\d+$/.test(r);
+function connectionVerdict(r) {
+  const ok = (x) => /^2/.test(x || "");
+  if (r.online === false) return "net.v.offline";
+  if (!probeReached(r.inspire) && !probeReached(r.arxiv)) return "net.v.nointernet";
+  if (!probeReached(r.arxiv)) return "net.v.arxivunreach";
+  if (!probeReached(r.api)) return "net.v.apiunreach";
+  if (r.api === "403" && !r.limited) return "net.v.refused";
+  if (r.api === "403") return "net.v.busy"; // ("Rate exceeded.": asked too often from this network)
+  if (r.api === "429" || r.api === "503") return "net.v.busy";
+  if (Number(r.api) >= 500) return "net.v.server";
+  return ok(r.api) ? "net.v.ok" : "net.v.other";
+}
+async function checkConnection() {
+  const r = { online: typeof navigator === "undefined" ? undefined : navigator.onLine };
+  r.inspire = await probe("https://inspirehep.net/api/literature?size=1&fields=control_number");
+  r.arxiv = await probe("https://arxiv.org/robots.txt");
+  try {
+    const res = await arxivApiFetch("https://export.arxiv.org/api/query?search_query=cat:hep-th&max_results=1");
+    r.api = String(res.status);
+    r.limited = !!res.rateLimited;
+  } catch (e) {
+    r.api = /(time|did not answer|時間内|及时)/i.test(e.message) ? "timeout" : "network";
+  }
+  const show = (v) => (probeReached(v) ? v : tr(v === "timeout" ? "net.s.timeout" : "net.s.network"));
+  const lines = [
+    tr("net.s.online") + ": " + (r.online === false ? tr("net.s.network") : "OK"),
+    "INSPIRE: " + show(r.inspire),
+    "arXiv: " + show(r.arxiv),
+    "arXiv API: " + show(r.api),
+  ];
+  return { r, verdict: connectionVerdict(r), lines };
+}
+
+// The last requests to arXiv and INSPIRE (time, site, status), kept on this computer only, for Settings → "Report a problem".
+// No address, no paper: the site's name and the answer's number (or "network" / "timeout"). Failing to keep it harms nothing.
+const NET_LOG_MAX = 40;
+async function noteRequest(host, what) {
+  try {
+    const { netLog } = await chrome.storage.local.get("netLog");
+    const list = (Array.isArray(netLog) ? netLog : []).concat({ at: new Date().toISOString().slice(0, 19) + "Z", host, what: String(what) });
+    await chrome.storage.local.set({ netLog: list.slice(-NET_LOG_MAX) });
+  } catch (e) {}
+}
 
 // ---- Whether PDF links are handled by the extension at all (the on/off switch) ----
 async function isCaptureEnabled() {
@@ -498,10 +719,36 @@ function parseArxivEntry(entry) {
   };
 }
 
+// The same fields as parseArxivEntry, read from the answer's text: the background script (a service worker) has no DOMParser.
+function parseArxivMetaText(text) {
+  const entry = /<entry>([\s\S]*?)<\/entry>/.exec(text);
+  if (!entry) throw new Error("no entry");
+  const body = entry[1];
+  const decode = (t) => t.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (m, e) => {
+    if (e[0] === "#") return String.fromCodePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10));
+    return { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }[e.toLowerCase()];
+  });
+  const first = (name) => {
+    const m = new RegExp("<" + name + "(?:\\s[^>]*)?>([\\s\\S]*?)</" + name + ">").exec(body);
+    return m ? decode(m[1]) : "";
+  };
+  const names = [...body.matchAll(/<author>\s*<name>([\s\S]*?)<\/name>/g)].map((m) => decode(m[1]).trim());
+  const idMatch = /abs\/(.+?)(?:v(\d+))?$/.exec(first("id").trim());
+  return {
+    title: first("title").replace(/\s+/g, " ").trim(),
+    authors: names.slice(0, MAX_AUTHORS),
+    authorCount: names.length,
+    doi: first("arxiv:doi").trim().toLowerCase(),
+    latestVersion: idMatch && idMatch[2] ? "v" + idMatch[2] : null,
+  };
+}
+
 async function fetchMetadata(id) {
   try {
     const res = await arxivApiFetch("https://export.arxiv.org/api/query?id_list=" + encodeURIComponent(id));
-    const xml = new DOMParser().parseFromString(await res.text(), "application/xml");
+    const text = await res.text();
+    if (typeof DOMParser === "undefined") return parseArxivMetaText(text);
+    const xml = new DOMParser().parseFromString(text, "application/xml");
     return parseArxivEntry(xml.querySelector("entry")).meta;
   } catch (e) {
     return { title: "", authors: [], authorCount: 0, doi: "", latestVersion: null };
@@ -513,11 +760,11 @@ async function fetchMetadata(id) {
 async function fetchMetadataBatch(ids) {
   const url = "https://export.arxiv.org/api/query?max_results=" + ids.length + "&id_list=" + ids.map(encodeURIComponent).join(",");
   const res = await arxivApiFetch(url);
-  if (!res.ok) throw arxivError(res.status);
+  if (!res.ok) throw arxivError(res);
   const xml = new DOMParser().parseFromString(await res.text(), "application/xml");
   // (arXiv answers every asked ID, with an "Error" entry for unknown ones: a page without any entry, or no feed at all,
   // is an overloaded or refusing server, and counts as a failed request so that the user is told to try again)
-  if (!xml.querySelector("feed") || (ids.length && !xml.querySelector("entry"))) throw arxivError(res.status);
+  if (!xml.querySelector("feed") || (ids.length && !xml.querySelector("entry"))) throw arxivError(res);
   const found = new Map();
   for (const entry of xml.querySelectorAll("entry")) {
     const { id, meta } = parseArxivEntry(entry);
@@ -800,7 +1047,7 @@ async function fetchBibcodeMetadata(bibcode) {
   const issns = BIBCODE_ISSNS[b.journal.replace("&", "_")] || BIBCODE_ISSNS[b.journal];
   const filter = ["from-pub-date:" + b.year, "until-pub-date:" + b.year, ...(issns || []).map((i) => "issn:" + i)].join(",");
   const query = (issns ? "" : b.journal + " ") + b.volume + " " + (b.section && /[A-Z]/.test(b.section) ? b.section : "") + b.page;
-  const res = await fetch("https://api.crossref.org/works?rows=20&select=DOI,title,volume,page,author,container-title&filter=" + encodeURIComponent(filter) + "&query.bibliographic=" + encodeURIComponent(query));
+  const res = await fetchTimed("https://api.crossref.org/works?rows=20&select=DOI,title,volume,page,author,container-title&filter=" + encodeURIComponent(filter) + "&query.bibliographic=" + encodeURIComponent(query));
   if (!res.ok) throw new Error("Crossref: HTTP " + res.status);
   const work = ((await res.json()).message.items || []).find((w) => crossrefMatchesBibcode(w, b));
   if (!work) return null;
@@ -979,7 +1226,7 @@ function arxivSortKey(id) {
 // ---- Journal versions ----
 // Title, authors, journal name and year of a DOI, from Crossref (covers almost every DOI).
 async function fetchJournalMetadata(doi) {
-  const res = await fetch("https://api.crossref.org/works/" + encodeURIComponent(doi));
+  const res = await fetchTimed("https://api.crossref.org/works/" + encodeURIComponent(doi));
   if (!res.ok) throw new Error(tr("crossref.none", { doi, status: res.status }));
   const work = (await res.json()).message;
   const names = (work.author || []).map((a) => [a.given, a.family].filter(Boolean).join(" "));
@@ -996,14 +1243,14 @@ async function fetchJournalMetadata(doi) {
 // The arXiv ID belonging to a DOI: ask INSPIRE first, then OpenAlex. Returns null if neither knows one.
 async function findArxivIdForDoi(doi) {
   try {
-    const res = await fetch("https://inspirehep.net/api/doi/" + doi + "?fields=arxiv_eprints");
+    const res = await fetchTimed("https://inspirehep.net/api/doi/" + doi + "?fields=arxiv_eprints", undefined, { startMs: 30000 });
     if (res.ok) {
       const eprints = (await res.json()).metadata.arxiv_eprints;
       if (eprints && eprints[0]) return eprints[0].value;
     }
   } catch (e) {}
   try {
-    const res = await fetch("https://api.openalex.org/works/doi:" + doi);
+    const res = await fetchTimed("https://api.openalex.org/works/doi:" + doi, undefined, { startMs: 30000 });
     if (res.ok) {
       const m = /arxiv\.org\/(?:abs|pdf)\/([^"?#]+?)(?:v\d+)?(?:\.pdf)?["?#]/i.exec(await res.text());
       if (m) return m[1];
@@ -1096,7 +1343,7 @@ async function askHelper(dir, action, fileName, extra = {}) {
   const token = await ensureMarker(dir);
   let reply;
   try {
-    reply = await chrome.runtime.sendNativeMessage(NATIVE_HOST, { action, token, file: fileName, ...extra });
+    reply = await askNative({ action, token, file: fileName, ...extra });
   } catch (e) {
     throw new Error(tr("helper.unreachable", { msg: e.message }));
   }
@@ -1108,6 +1355,68 @@ const openExternally = (dir, fileName, viewer) => askHelper(dir, "open", fileNam
 
 // Show a file of the papers folder in the system's file manager (Finder on a Mac).
 const revealInFolder = (dir, fileName) => askHelper(dir, "reveal", fileName);
+
+// ---- How many announcement days of Today's arXiv are kept (Settings) ----
+const TODAY_DAY_CHOICES = [5, 10, 20];
+async function getTodayDays() {
+  const { todayDays } = await chrome.storage.local.get("todayDays");
+  return TODAY_DAY_CHOICES.includes(todayDays) ? todayDays : TODAY_DAY_CHOICES[0];
+}
+// The kept lists (`todayHistory`) with only the newest `days` of each choice of categories.
+function trimAnnouncements(history, days) {
+  const seen = {};
+  return [...history].sort((a, b) => b.date.localeCompare(a.date)).filter((h) => {
+    const key = [...(h.categories || [])].sort().join();
+    return (seen[key] = (seen[key] || 0) + 1) <= days;
+  });
+}
+
+// ---- Is there a newer Papurr? (Settings; off unless the user switches it on) ----
+// Reads one public file, the manifest of the public repository, at most once a day, when the Library or Settings is
+// opened. Nothing about the user is sent, nothing is installed; a failure is silent.
+const UPDATE_URL = "https://raw.githubusercontent.com/atsuhisa-ota/papurr/HEAD/extension/manifest.json";
+const UPDATE_EVERY_MS = 24 * 3600 * 1000;
+
+// Is version `a` ("1.2.3") newer than `b`?
+function newerVersion(a, b) {
+  const parts = (v) => String(v).split(".").map((n) => Number(n) || 0);
+  const x = parts(a), y = parts(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+}
+
+// The newer version's number, or "" (switched off, up to date, or unknown).
+async function checkForUpdate(now = Date.now()) {
+  try {
+    const { updateCheck, updateInfo } = await chrome.storage.local.get(["updateCheck", "updateInfo"]);
+    if (!updateCheck) return "";
+    let info = updateInfo || { at: 0, version: "" };
+    if (!(now - info.at < UPDATE_EVERY_MS && now >= info.at)) {
+      info = { at: now, version: info.version };
+      await chrome.storage.local.set({ updateInfo: info }); // (before asking: a failing request is not repeated all day)
+      try {
+        const res = await fetchTimed(UPDATE_URL, { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" }, { startMs: 20000, totalMs: 30000 });
+        const version = res.ok ? String(JSON.parse(await res.text()).version) : "";
+        if (/^\d+(\.\d+){1,3}$/.test(version)) await chrome.storage.local.set({ updateInfo: (info = { at: now, version }) });
+      } catch (e) {} // (what was known stays)
+    }
+    return info.version && newerVersion(info.version, chrome.runtime.getManifest().version) ? info.version : "";
+  } catch (e) {
+    return "";
+  }
+}
+
+// Say it in `el` (hidden when there is nothing to say).
+async function showUpdateNotice(el) {
+  const version = await checkForUpdate();
+  el.textContent = version ? tr("update.available", { version }) + " " : "";
+  el.hidden = !version;
+  if (!version) return;
+  const link = document.createElement("a");
+  link.href = "help.html#update";
+  link.textContent = tr("update.how");
+  el.append(link);
+}
 
 // ---- Reading what an AI answered (the helper already tries; this is the second net) ----
 // The JSON value in an AI's answer, or null. Models sometimes wrap it in a code fence or a sentence, write a raw line break
@@ -1197,4 +1506,330 @@ function lastAnnouncedDate(now) {
     if (isWeekday(date) && announcedAt(date) <= now) return date;
   }
   return today; // (not reached)
+}
+
+// The date a list of Today's arXiv is shown under: the date arXiv gave; else, for a list made from submission times (not
+// yet announced), the next announcement; else the last one made. `at` is the time the list was MADE, never "now": an old
+// list keeps its own date (a list made yesterday must not take today's date when it could not be updated).
+const announcementLabel = (announced, at) =>
+  (announced && announced.date) || (announced && announced.estimated ? nextWeekday(lastAnnouncedDate(at)) : lastAnnouncedDate(at));
+
+// Papers read back from the browser's storage (the kept list, the kept days) or from arXiv: every field the page uses has
+// the right kind, a paper without a number is dropped, a number counts once. A list kept by another version, or damaged,
+// cannot then stop the page from drawing.
+function sanitizePapers(list) {
+  const text = (v) => (typeof v === "string" ? v : "");
+  const strings = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
+  const seen = new Set();
+  const out = [];
+  for (const p of Array.isArray(list) ? list : []) {
+    if (!p || typeof p !== "object" || typeof p.id !== "string" || !p.id || seen.has(p.id)) continue;
+    seen.add(p.id);
+    const paper = { ...p, title: text(p.title), abstract: text(p.abstract), authors: strings(p.authors), categories: strings(p.categories),
+      primary: text(p.primary), published: text(p.published), authorCount: Number.isFinite(p.authorCount) ? p.authorCount : 0, version: typeof p.version === "string" ? p.version : null };
+    if (p.names !== undefined) paper.names = strings(p.names);
+    out.push(paper);
+  }
+  return out;
+}
+
+// The same set of paper numbers (the lists of two announcements never share a new paper).
+function sameIdSet(a, b) {
+  const x = new Set((a || []).map((p) => p.id));
+  const y = new Set((b || []).map((p) => p.id));
+  return x.size > 0 && x.size === y.size && [...x].every((id) => y.has(id));
+}
+
+// Kept days of the same categories whose list is the same as an earlier day's: only the earlier one is real.
+function dropRepeatedDays(entries) {
+  const firstOf = new Map();
+  for (const h of entries.slice().sort((a, b) => a.date.localeCompare(b.date))) {
+    const key = JSON.stringify(h.categories) + "|" + h.papers.map((p) => p.id).sort().join();
+    if (h.papers.length && !firstOf.has(key)) firstOf.set(key, h);
+  }
+  return entries.filter((h) => !h.papers.length || firstOf.get(JSON.stringify(h.categories) + "|" + h.papers.map((p) => p.id).sort().join()) === h);
+}
+
+// ---- Settings shared by all computers (history 145) ----
+// A few settings are also kept in the papers folder (`papurr-settings.json`, shared through the cloud sync like index.json): the
+// arXiv categories followed, the days kept for Today's arXiv, the sites watched and the link icons. The browser's own storage
+// stays the working copy (the pages read it at once, also when the folder cannot be read); each shared setting carries the
+// time of its last change (`settingsAt`, here, and `at` in the file) and the newer one wins, setting by setting, when the two
+// are compared (`syncShared`). Conflict copies of the sync ("papurr-settings (1).json") are read together. A file that cannot be
+// read is never overwritten. Per-computer settings (language, viewer, AI, notification...) are not here.
+const SHARED_FILE = "papurr-settings.json";
+const SHARED_SCHEMA = 1;
+const SHARED_KEYS = ["arxivCategories", "todayDays", "sites", "dbLinks"];
+const isSharedCopyName = (name) => /^papurr-settings.+\.json$/i.test(name);
+
+// One setting's value as it can be trusted (null: not usable).
+function sharedValue(key, v) {
+  const text = (x, n) => typeof x === "string" && x.length > 0 && x.length <= n;
+  if (key === "arxivCategories") return Array.isArray(v) && v.length <= 200 && v.every((c) => text(c, 40) && isArxivCategory(c)) ? v : null;
+  if (key === "todayDays") return TODAY_DAY_CHOICES.includes(v) ? v : null;
+  if (key === "sites") return Array.isArray(v) && v.length <= 500 && v.every((h) => text(h, 200)) ? v : null;
+  if (key === "dbLinks") return Array.isArray(v) && v.length <= 100 && v.every((l) => l && typeof l === "object" && text(l.host, 200) && text(l.template, 500) && /^https:\/\/.+\{id\}/.test(l.template)) ? JSON.parse(JSON.stringify(v)) : null;
+  return null;
+}
+
+// { schema, items: { key: { v, at } | { d: true, at } } } (d: back to the built-in default)
+function sanitizeShared(raw) {
+  if (!raw || typeof raw !== "object" || raw.schema !== SHARED_SCHEMA || !raw.items || typeof raw.items !== "object") return null;
+  const items = {};
+  for (const key of SHARED_KEYS) {
+    const e = raw.items[key];
+    if (!e || typeof e !== "object" || typeof e.at !== "string") continue;
+    const at = e.at.slice(0, 30);
+    if (e.d === true) items[key] = { d: true, at };
+    else if (sharedValue(key, e.v) !== null) items[key] = { v: sharedValue(key, e.v), at };
+  }
+  return { schema: SHARED_SCHEMA, items };
+}
+
+function mergeShared(a, b) {
+  const items = { ...a.items };
+  for (const [key, e] of Object.entries(b.items)) if (!items[key] || e.at > items[key].at) items[key] = e;
+  return { schema: SHARED_SCHEMA, items };
+}
+
+// null: there is no such file; "unreadable": there is one that cannot be read (it is then never overwritten).
+async function readSharedFile(dir, name) {
+  let text;
+  try {
+    text = await (await (await dir.getFileHandle(name)).getFile()).text();
+  } catch (e) {
+    if (e.name === "NotFoundError") return null;
+    throw e;
+  }
+  try {
+    return sanitizeShared(JSON.parse(text)) || "unreadable";
+  } catch (e) {
+    return "unreadable";
+  }
+}
+
+// What a comparison of the browser's copy with the file's does: { pull: {key: entry}, push: {key: entry} } (pure; tested).
+function planShared(local, stamps, file, now) {
+  const pull = {}, push = {};
+  for (const key of SHARED_KEYS) {
+    const mine = stamps[key] || "";
+    const theirs = file.items[key];
+    if (theirs && theirs.at > mine) pull[key] = theirs;
+    else if (!theirs || theirs.at < mine) {
+      const value = local[key] === undefined ? null : sharedValue(key, local[key]);
+      if (value !== null) push[key] = { v: value, at: mine || now };
+      else if (mine) push[key] = { d: true, at: mine }; // (set back to the default here)
+    }
+  }
+  return { pull, push };
+}
+
+let sharedSyncing = null;
+// Compare the browser's copy with the file in the papers folder, if the folder can be used without asking. Safe to call often.
+function syncShared() {
+  if (sharedSyncing) return sharedSyncing;
+  const run = async () => {
+    const dir = await loadDir();
+    if (!dir || (await folderPermission(dir)) !== "granted") return { skipped: true }; // (limited in time: a folder that does not answer is not waited for)
+    const main = await readSharedFile(dir, SHARED_FILE);
+    if (main === "unreadable") return { unreadable: true };
+    let file = main || { schema: SHARED_SCHEMA, items: {} };
+    for (const name of (await listFiles(dir)).filter(isSharedCopyName)) {
+      const copy = await readSharedFile(dir, name).catch(() => null);
+      if (copy && copy !== "unreadable") file = mergeShared(file, copy);
+    }
+    const got = await chrome.storage.local.get([...SHARED_KEYS, "settingsAt"]);
+    const stamps = { ...(got.settingsAt || {}) };
+    const { pull, push } = planShared(got, stamps, file, new Date().toISOString());
+    // (a setting changed while the folder was being read: this comparison is out of date, the next one will do)
+    const now = await chrome.storage.local.get("settingsAt");
+    if (JSON.stringify(now.settingsAt || {}) !== JSON.stringify(got.settingsAt || {})) return { skipped: true, changed: true };
+    const set = {};
+    const drop = [];
+    for (const [key, e] of Object.entries(pull)) {
+      stamps[key] = e.at;
+      if (e.d) drop.push(key);
+      else set[key] = e.v;
+    }
+    for (const [key, e] of Object.entries(push)) stamps[key] = e.at;
+    if (Object.keys(pull).length || Object.keys(push).length) {
+      await chrome.storage.local.set({ ...set, settingsAt: stamps });
+      if (drop.length) await chrome.storage.local.remove(drop);
+    }
+    if (Object.keys(push).length) {
+      const items = { ...file.items, ...push };
+      const writable = await (await dir.getFileHandle(SHARED_FILE, { create: true })).createWritable();
+      await writable.write(JSON.stringify({ schema: SHARED_SCHEMA, items }, null, 1));
+      await writable.close();
+    }
+    return { pulled: Object.keys(pull), pushed: Object.keys(push) };
+  };
+  const guarded = () => run().catch(() => ({ failed: true })).finally(() => (sharedSyncing = null));
+  sharedSyncing = typeof navigator !== "undefined" && navigator.locks ? navigator.locks.request("papurr-settings", guarded) : guarded();
+  return sharedSyncing;
+}
+
+// Change shared settings (the only way: it stamps the time of the change), then pass the change on to the folder if it can be used.
+async function setShared(items, remove = []) {
+  const { settingsAt } = await chrome.storage.local.get("settingsAt");
+  const stamps = { ...(settingsAt || {}) };
+  const now = new Date().toISOString();
+  for (const key of [...Object.keys(items), ...remove]) stamps[key] = now;
+  await chrome.storage.local.set({ ...items, settingsAt: stamps });
+  if (remove.length) await chrome.storage.local.remove(remove);
+  syncShared();
+}
+
+// ---- How full the browser's storage for Papurr is (Settings shows it; the Today pages warn above 90%) ----
+const STORAGE_WARN_RATIO = 0.9;
+async function storageUsage() {
+  try {
+    const used = await chrome.storage.local.getBytesInUse(null);
+    const quota = chrome.storage.local.QUOTA_BYTES || 10485760;
+    return Number.isFinite(used) && quota > 0 ? { used, quota, ratio: used / quota } : null;
+  } catch (e) {
+    return null;
+  }
+}
+const formatBytes = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
+const storagePercent = (u) => Math.round(u.ratio * 100);
+
+// The warning on a page that has an element for it: shown above 90%, hidden otherwise.
+async function showStorageWarning(el) {
+  if (!el) return;
+  const u = await storageUsage();
+  el.textContent = "";
+  el.hidden = !(u && u.ratio > STORAGE_WARN_RATIO);
+  if (el.hidden) return;
+  el.append(tr("storage.warn", { pct: storagePercent(u), used: formatBytes(u.used), quota: formatBytes(u.quota) }) + " ");
+  const link = document.createElement("a");
+  link.href = "options.html";
+  link.textContent = tr("lib.settings");
+  el.append(link);
+}
+
+// ---- The AI results shared by all computers (history 148) ----
+// Scores, reasons and translated abstracts cost AI quota to make: they are also kept in the papers folder (`papurr-ai-cache.json`,
+// shared through the cloud sync) so that another computer need not ask again. The browser's storage stays the working copy;
+// `syncAiCache()` merges the two (entry by entry, the newer `at` wins; entries older than AI_CACHE_DAYS are dropped) and writes
+// what changed. Scores belong to the profile they were made with (`stamp`): when the two sides have different stamps, the side
+// with the newest score is kept. Conflict copies ("papurr-ai-cache (1).json") are read together; a file that cannot be read is
+// never overwritten. Nothing here asks the AI anything.
+const AI_CACHE_FILE = "papurr-ai-cache.json";
+const AI_CACHE_SCHEMA = 1;
+const AI_CACHE_DAYS = 35; // (the longest any reader keeps an entry: see rankScoreDays)
+const isAiCacheCopyName = (name) => /^papurr-ai-cache.+\.json$/i.test(name);
+const emptyAiCache = () => ({ schema: AI_CACHE_SCHEMA, scores: { stamp: "", scores: {} }, reasons: {}, translations: {} });
+
+function sanitizeAiCache(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const ok = (e, text) => e && typeof e === "object" && typeof e.at === "string" && Number.isFinite(Date.parse(e.at)) && (!text || (typeof e.text === "string" && e.text.length <= 30000));
+  const out = emptyAiCache();
+  const sc = raw.scores;
+  if (sc && typeof sc === "object" && typeof sc.stamp === "string" && sc.scores && typeof sc.scores === "object") {
+    out.scores.stamp = sc.stamp.slice(0, 200);
+    for (const [id, e] of Object.entries(sc.scores)) if (ok(e) && Number.isFinite(e.s)) out.scores.scores[id] = { s: e.s, at: e.at, model: typeof e.model === "string" ? e.model : "" };
+  }
+  for (const key of ["reasons", "translations"]) {
+    for (const [id, byLang] of Object.entries(raw[key] && typeof raw[key] === "object" ? raw[key] : {})) {
+      for (const [lang, e] of Object.entries(byLang && typeof byLang === "object" ? byLang : {})) {
+        if (ok(e, true)) (out[key][id] = out[key][id] || {})[lang] = { text: e.text, at: e.at, model: typeof e.model === "string" ? e.model : "" };
+      }
+    }
+  }
+  return out;
+}
+
+// Two sets of results as one (pure; tested).
+function mergeAiCache(a, b, now = Date.now()) {
+  const fresh = (e) => now - Date.parse(e.at) < AI_CACHE_DAYS * 86400000;
+  const newest = (x, y) => (!x ? y : !y ? x : Date.parse(y.at) > Date.parse(x.at) ? y : x);
+  const out = emptyAiCache();
+  const stampAt = (c) => Math.max(0, ...Object.values(c.scores.scores).map((e) => Date.parse(e.at)));
+  const same = a.scores.stamp === b.scores.stamp;
+  const sides = same ? [a, b] : [stampAt(b) > stampAt(a) ? b : a];
+  out.scores.stamp = sides[0].scores.stamp;
+  for (const side of sides) for (const [id, e] of Object.entries(side.scores.scores)) out.scores.scores[id] = newest(out.scores.scores[id], e);
+  for (const [id, e] of Object.entries(out.scores.scores)) if (!fresh(e)) delete out.scores.scores[id];
+  for (const key of ["reasons", "translations"]) {
+    for (const side of [a, b]) {
+      for (const [id, byLang] of Object.entries(side[key])) for (const [lang, e] of Object.entries(byLang)) {
+        if (!fresh(e)) continue;
+        out[key][id] = out[key][id] || {};
+        out[key][id][lang] = newest(out[key][id][lang], e);
+      }
+    }
+  }
+  return out;
+}
+
+async function readAiCacheFile(dir, name) {
+  let text;
+  try {
+    text = await (await (await dir.getFileHandle(name)).getFile()).text();
+  } catch (e) {
+    if (e.name === "NotFoundError") return null;
+    throw e;
+  }
+  try {
+    return sanitizeAiCache(JSON.parse(text)) || "unreadable";
+  } catch (e) {
+    return "unreadable";
+  }
+}
+
+let aiCacheSyncing = null;
+// Merge the browser's results with the file in the papers folder, if the folder can be used without asking. Never throws.
+function syncAiCache() {
+  if (aiCacheSyncing) return aiCacheSyncing;
+  const run = async () => {
+    const dir = await loadDir();
+    if (!dir || (await folderPermission(dir)) !== "granted") return { skipped: true }; // (limited in time: a folder that does not answer is not waited for)
+    const main = await readAiCacheFile(dir, AI_CACHE_FILE);
+    if (main === "unreadable") return { unreadable: true };
+    let file = main || emptyAiCache();
+    for (const name of (await listFiles(dir)).filter(isAiCacheCopyName)) {
+      const copy = await readAiCacheFile(dir, name).catch(() => null);
+      if (copy && copy !== "unreadable") file = mergeAiCache(file, copy);
+    }
+    const got = await chrome.storage.local.get(["aiScores", "aiReasons", "aiTranslations"]);
+    const mine = sanitizeAiCache({ scores: got.aiScores, reasons: got.aiReasons, translations: got.aiTranslations }) || emptyAiCache();
+    const merged = mergeAiCache(file, mine);
+    const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+    const pushed = !same(merged, file) || !main;
+    const pulled = !same(merged, mine);
+    if (pulled) await chrome.storage.local.set({ aiScores: merged.scores, aiReasons: merged.reasons, aiTranslations: merged.translations });
+    if (pushed && (Object.keys(merged.reasons).length || Object.keys(merged.translations).length || Object.keys(merged.scores.scores).length)) {
+      const writable = await (await dir.getFileHandle(AI_CACHE_FILE, { create: true })).createWritable();
+      await writable.write(JSON.stringify(merged));
+      await writable.close();
+    }
+    return { pulled, pushed };
+  };
+  const guarded = () => run().catch(() => ({ failed: true })).finally(() => (aiCacheSyncing = null));
+  aiCacheSyncing = typeof navigator !== "undefined" && navigator.locks ? navigator.locks.request("papurr-ai-cache", guarded) : guarded();
+  return aiCacheSyncing;
+}
+
+// After a result has been kept: the file follows, once the saving has paused for a moment.
+let aiCacheTimer = null;
+function syncAiCacheSoon() {
+  clearTimeout(aiCacheTimer);
+  aiCacheTimer = setTimeout(() => syncAiCache(), 3000);
+}
+
+// "Add to library" from a list inside Papurr (INSPIRE results, a dropped link, the legacy Today): the background script saves the
+// paper without a tab when the folder is usable without asking (history 150); otherwise, or when it cannot be reached, open.html
+// does it in a tab, in front when a permission is needed. spec = { id, version, title, authors, n, show }: `title`... go along
+// (if arXiv's API does not answer, the entry still gets them); `show`: the library comes to the front and shows the paper.
+function saveUrl(spec, base = "") {
+  return base + "open.html?id=" + encodeURIComponent(spec.id) + (spec.version ? "&v=" + encodeURIComponent(spec.version) : "") + "&save=1" + (spec.show ? "" : "&quiet=1") +
+    (spec.title !== undefined ? "&title=" + encodeURIComponent(spec.title || "") + "&authors=" + encodeURIComponent(JSON.stringify(spec.authors || [])) + "&n=" + (spec.n || 0) : "");
+}
+async function saveInBackground(spec, granted) {
+  try {
+    const answer = await chrome.runtime.sendMessage({ type: "save-quiet", ...spec });
+    if (answer && answer.ok) return;
+  } catch (e) {}
+  await chrome.tabs.create({ url: saveUrl(spec), active: !granted });
 }

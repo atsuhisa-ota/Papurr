@@ -62,12 +62,15 @@ async function inspireGet(url, read) {
   try {
     res = await fetch(url, controller ? { signal: controller.signal } : undefined);
   } catch (e) {
-    throw new Error(tr(e && e.name === "AbortError" ? "inspire.err.timeout" : "inspire.err.network"));
+    const timedOut = !!(e && e.name === "AbortError");
+    noteRequest("inspirehep.net", timedOut ? "timeout" : "network");
+    throw new Error(tr(timedOut ? "inspire.err.timeout" : "inspire.err.network"));
   } finally {
     if (timer) clearTimeout(timer);
   }
+  noteRequest("inspirehep.net", res.status);
   if (res.status === 429) throw new Error(tr("prof.err.ratelimit"));
-  if (!res.ok) throw new Error(tr("inspire.err.status", { status: res.status }));
+  if (!res.ok) throw new Error(failureText("INSPIRE", res.status) || tr("inspire.err.status", { status: res.status }));
   try {
     return await read(res);
   } catch (e) {

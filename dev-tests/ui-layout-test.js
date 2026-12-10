@@ -30,7 +30,7 @@
     for (const theme of THEMES) {
       if (theme === "auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", theme);
       for (const width of [1000, 520]) {
-        document.body.style.maxWidth = width - 40 + "px";
+        document.body.style.maxWidth = width - 40 + "px"; document.body.style.paddingLeft = width < 940 ? "20px" : ""; // (as in a window that narrow: no room for the contents at the left)
         await sleep(30);
         const page = document.documentElement;
         if (page.scrollWidth > page.clientWidth + 1) overflow.push(theme + "@" + width + ": the page is " + page.scrollWidth + "px wide");
@@ -41,7 +41,7 @@
           if (r.width && r.right > right + 2 && getComputedStyle(el).position !== "fixed") { overflow.push(theme + "@" + width + ": " + el.tagName + (el.id ? "#" + el.id : "") + "." + String(el.className).split(" ")[0] + " +" + Math.round(r.right - right) + "px"); break; }
         }
       }
-      document.body.style.maxWidth = "";
+      document.body.style.maxWidth = ""; document.body.style.paddingLeft = "";
       for (const el of texts()) {
         const ratio = contrast(el);
         if (ratio < 3) low.add(theme + " " + el.tagName.toLowerCase() + (el.className ? "." + String(el.className).split(" ")[0] : "") + " \"" + el.textContent.trim().slice(0, 20) + "\" " + ratio.toFixed(2));
@@ -51,7 +51,7 @@
     // A text inside a button (or a small label that looks like one) stays on one line and inside its box, at both widths.
     const cramped = [];
     for (const width of [1000, 520]) {
-      document.body.style.maxWidth = width - 40 + "px";
+      document.body.style.maxWidth = width - 40 + "px"; document.body.style.paddingLeft = width < 940 ? "20px" : ""; // (as in a window that narrow: no room for the contents at the left)
       await sleep(30);
       for (const el of document.body.querySelectorAll("button, .tag, a.mini, span.mini")) {
         if (!visible(el) || el.closest("#test-out")) continue;
@@ -61,18 +61,22 @@
         if (lines > 1 || el.scrollWidth > el.clientWidth + 1 || text.right > box.right + 1 || text.left < box.left - 1) cramped.push(width + ": \"" + el.textContent.trim().slice(0, 40) + "\" (" + lines + " lines)");
       }
     }
-    document.body.style.maxWidth = "";
+    document.body.style.maxWidth = ""; document.body.style.paddingLeft = "";
     check("layout: the text of every button stays on one line and inside the button (1000px and 520px)", cramped.length === 0, [...new Set(cramped)].slice(0, 8).join(" | "));
-    // The header's link to INSPIRE: the page of its own (same tab), between Today's arXiv and Settings, level with the others.
+    // The header's link to INSPIRE: gone in the new interface (INSPIRE is inside the Library); in the legacy one it is there,
+    // same tab, between Today's arXiv and Settings, level with the others.
     { const links = [...document.querySelectorAll(".header-actions a")], il = links.find((a) => a.getAttribute("href") === "inspire.html");
       const other = links.find((a) => a.getAttribute("href") === "help.html" || a.getAttribute("href") === "options.html");
       const mid = (e) => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; };
-      check("layout: the header has the INSPIRE link to the INSPIRE page: same tab, between Today's arXiv and Settings, level with the others", !!il && !il.target && il.textContent === "INSPIRE" && links.map((a) => a.getAttribute("href")).join("|").includes("today.html|inspire.html|options.html") && !!other && Math.abs(mid(il) - mid(other)) < 3, il ? links.map((a) => a.getAttribute("href")).join("|") + " " + mid(il) + " vs " + mid(other) : "no link"); }
+      check("layout: the new interface shows no INSPIRE link in the header", !!il && getComputedStyle(il).display === "none");
+      document.documentElement.setAttribute("data-ui", "legacy");
+      check("layout: the legacy header has the INSPIRE link: same tab, between Today's arXiv and Settings, level with the others", !!il && !il.target && il.textContent === "INSPIRE" && links.map((a) => a.getAttribute("href")).join("|").includes("today.html|inspire.html|options.html") && !!other && Math.abs(mid(il) - mid(other)) < 3, il ? links.map((a) => a.getAttribute("href")).join("|") + " " + mid(il) + " vs " + mid(other) : "no link");
+      document.documentElement.setAttribute("data-ui", "new"); }
     // The header's switch: its checkbox is level with its text (the Settings page once drew it 2 px too high).
     { const box = document.querySelector(".switch input"), label = document.querySelector(".switch span");
       if (box && label) { const r = document.createRange(); r.selectNodeContents(label); const t = r.getBoundingClientRect(), b = box.getBoundingClientRect();
         check("layout: the checkbox of the header switch is level with its text", Math.abs((b.top + b.height / 2) - (t.top + t.height / 2)) <= 1.6, "box centre " + (b.top + b.height / 2) + ", text centre " + (t.top + t.height / 2)); } }
-    check("layout: no sideways scrolling, nothing sticks out to the right (7 themes, 1000px and 520px)", overflow.length === 0, overflow.slice(0, 6).join(" | "));
+    check("layout: no sideways scrolling, nothing sticks out to the right (every theme, 1000px and 520px)", overflow.length === 0, overflow.slice(0, 6).join(" | "));
     check("layout: every visible text is readable in every theme (contrast 3:1 or better)", low.size === 0, [...low].slice(0, 10).join(" | "));
     check("layout: no script error", errors.length === 0, errors.join(" | "));
   } catch (e) { results.push("EXCEPTION " + e.stack); }

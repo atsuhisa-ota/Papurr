@@ -9,7 +9,7 @@ const results = []; let failed = 0;
 const t = (name, ok, extra) => { results.push((ok ? "ok   " : "FAIL ") + name + (ok ? "" : " -> " + extra)); if (!ok) failed++; };
 
 // The places that may call aiRun() (each of them only from a click handler). Add a file here only together with a test of its button.
-const AI_CALL_SITES = ["note.js", "profile-ui.js", "today.js"]; // the note page's "Redo with the current model"; the "Use quota and run" button of the profile (step 2); the rank and "Why recommended" buttons of Today's arXiv
+const AI_CALL_SITES = ["note.js", "profile-ui.js", "today-legacy.js", "today.js"]; // the note page's "Redo with the current model"; the "Use quota and run" button of the profile (step 2); the rank and "Why recommended" buttons of Today's arXiv
 const callers = files.filter((f) => f !== "ai.js" && /\baiRun\(/.test(code(f)));
 t("aiRun() is called only from the listed places", JSON.stringify(callers) === JSON.stringify(AI_CALL_SITES), callers.join());
 for (const f of AI_CALL_SITES) t("the call in " + f + " sits inside a click handler", /addEventListener\("click"|\.onclick\s*=/.test(read(f)) && /aiClick\(/.test(read(f)));
@@ -26,15 +26,27 @@ const prepEnd = pui.indexOf("async function profSave");
 t("the preparation step never calls the AI", !/aiRun|aiClick|connectNative/.test(pui.slice(prepStart, prepEnd)));
 t("nothing in profile.js asks the AI", !/aiRun|aiClick|connectNative|sendNativeMessage/.test(code("profile.js")));
 
-// today.js: two calls, one in rankClick (the rank button) and one in reasonClick (a paper's "Why recommended" button).
-const tj = code("today.js");
+// today-legacy.js: the rank button, "Why recommended" and "Translate".
+const tj = code("today-legacy.js");
 const tCalls = [...tj.matchAll(/\baiRun\(/g)].map((m) => m.index);
 const inside = (at, start, end) => at > tj.indexOf(start) && at < tj.indexOf(end);
-t("Today has three aiRun calls: in rankClick, reasonClick and translateClick", tCalls.length === 3 && inside(tCalls[0], "async function rankClick(event, todo, prompt)", "async function reasonClick(") && inside(tCalls[1], "async function reasonClick(event, paper, lang, prompt)", "function askReasonButton(") && inside(tCalls[2], "async function translateClick(event, paper, lang, prompt)", "function translateButton("), tCalls.join());
+t("Today has three aiRun calls: in startRank, reasonClick and translateClick", tCalls.length === 3 && inside(tCalls[0], "async function startRank(item)", "async function startNextRank(") && inside(tCalls[1], "async function reasonClick(event, paper, lang, prompt)", "function askReasonButton(") && inside(tCalls[2], "async function translateClick(event, paper, lang, prompt)", "function translateButton("), tCalls.join());
 t("translateClick is started only by a Translate button's click; a kept translation is shown without the AI", /b\.addEventListener\("click", \(event\) => translateClick\(event, p, lang, prompt\)\)/.test(tj) && (tj.match(/\btranslateClick\b/g) || []).length === 2 && !/aiRun|aiClick/.test(tj.slice(tj.indexOf("function translateButton("), tj.indexOf("const prompt = buildTranslatePrompt"))) && !/aiRun|aiClick|translateClick/.test(tj.slice(tj.indexOf("function translationBox("), tj.indexOf("function libraryButton("))));
-t("rankClick is started only by the rank button's and the re-rank button's click, with that click", /btn\.addEventListener\("click", \(event\) => rankClick\(event, todo, prompt\)\)/.test(tj) && /btn\.addEventListener\("click", \(event\) => rankClick\(event, again, prompt\)\)/.test(tj) && (tj.match(/\brankClick\b/g) || []).length === 3 && (tj.match(/aiRun\(aiClick\(event\)/g) || []).length === 3);
+t("rankClick is started only by the rank button's click (rank or re-rank), and keeps that click with the request", (tj.match(/btn\.addEventListener\("click", \(event\) => rankClick\(event, todo, estimate\.total, (true|false)\)\)/g) || []).length === 2 && (tj.match(/\brankClick\b/g) || []).length === 3 && /click: aiClick\(event\)/.test(tj) && (tj.match(/aiClick\(event\)/g) || []).length === 3);
+t("startRank only runs a request made by a click: from rankClick, and the next one of the queue", (tj.match(/\bstartRank\b/g) || []).length === 3 && /await startRank\(item\)/.test(tj) && /if \(next\) await startRank\(next\)/.test(tj) && /aiRun\(item\.click,/.test(tj) && (tj.match(/rankQueue\.push\(/g) || []).length === 1);
+t("a failure or Cancel empties the queue", /if \(!ok && rankQueue\.length\) \{[\s\S]{0,160}?rankQueue = \[\];/.test(tj));
 t("reasonClick is started only by a reason button's click, with that click", /b\.addEventListener\("click", \(event\) => reasonClick\(event, p, lang, prompt\)\)/.test(tj) && (tj.match(/\breasonClick\b/g) || []).length === 2);
 t("a kept reason is shown (and its languages switched) without asking the AI", tj.indexOf("return askReasonButton(") > tj.indexOf("function reasonButton(") && !/aiRun|aiClick/.test(tj.slice(tj.indexOf("function reasonButton("), tj.indexOf("return askReasonButton("))) && !/aiRun|aiClick|reasonClick/.test(tj.slice(tj.indexOf("function reasonBox("), tj.indexOf("async function translateClick("))));
+// today.js (the new interface): the rank button (startRank, as above) and a paper's "Translate" button; nothing else.
+const nt = code("today.js");
+const ntCalls = [...nt.matchAll(/\baiRun\(/g)].map((m) => m.index);
+const ntIn = (at, a, b) => nt.indexOf(a) >= 0 && nt.indexOf(b) > nt.indexOf(a) && at > nt.indexOf(a) && at < nt.indexOf(b);
+t("the new Today has two aiRun calls: in startRank and translateClick", ntCalls.length === 2 && ntIn(ntCalls[0], "async function startRank(item)", "async function startNextRank(") && ntIn(ntCalls[1], "async function translateClick(event, paper, lang, prompt)", "function addOpenUrl("), ntCalls.join());
+t("new Today: translateClick is started only by the Translate button's click; the S, T and arrow keys never ask the AI", /b\.addEventListener\("click", \(event\) => translateClick\(event, p, lang, prompt\)\)/.test(nt) && (nt.match(/\btranslateClick\b/g) || []).length === 2 && !/aiRun|aiClick|translateClick|rankClick/.test(nt.slice(nt.indexOf('document.addEventListener("keydown"'), nt.indexOf("function draggable("))));
+t("new Today: rankClick is started only by the rank button's click, and keeps that click with the request", (nt.match(/btn\.addEventListener\("click", \(event\) => rankClick\(event, todo, estimate\.total, (true|false)\)\)/g) || []).length === 2 && (nt.match(/\brankClick\b/g) || []).length === 3 && (nt.match(/aiClick\(event\)/g) || []).length === 2);
+t("new Today: startRank only runs a request made by a click, and a failure or Cancel empties the queue", (nt.match(/\bstartRank\b/g) || []).length === 3 && /aiRun\(item\.click,/.test(nt) && (nt.match(/rankQueue\.push\(/g) || []).length === 1 && /if \(!ok && rankQueue\.length\) \{[\s\S]{0,160}?rankQueue = \[\];/.test(nt));
+t("nothing in follows.js asks the AI or the network", !/aiRun|aiClick|connectNative|fetch\(/.test(code("follows.js")));
+
 // note.js: one call, in redoReason, started only by the redo button's click.
 const nj = code("note.js");
 const nCalls = [...nj.matchAll(/\baiRun\(/g)].map((m) => m.index);

@@ -167,7 +167,7 @@ async function scanPdf(file) {
 
 // The DOI of the journal paper whose title is exactly this one (asks Crossref), or null.
 async function findDoiByTitle(title) {
-  const res = await fetch("https://api.crossref.org/works?rows=3&select=DOI,title&query.bibliographic=" + encodeURIComponent(title));
+  const res = await fetchTimed("https://api.crossref.org/works?rows=3&select=DOI,title&query.bibliographic=" + encodeURIComponent(title));
   if (!res.ok) return null;
   const wanted = normalizeForSearch(title);
   for (const item of (await res.json()).message.items || []) {
@@ -261,11 +261,12 @@ async function rememberUnversionedChecked(names) {
 //   name, status: "rename" (needs approval) | "same" (already named right: only recorded) | "duplicate" | "unknown",
 //   kind ("arxiv" | "journal"), id, version, doi, arxivId (journal papers that also exist on arXiv), newName,
 //   title, authors, authorCount, journal: { name, year }, sure, notes: [translation keys], why: text for duplicate/unknown.
-async function planImport(dir, { report = () => {}, isCancelled = () => false } = {}) {
+// With `incoming` (a File that is not in the folder: dropped on the library) only that file is planned.
+async function planImport(dir, { report = () => {}, isCancelled = () => false, incoming = null } = {}) {
   const index = await readIndex(dir);
-  const unversioned = await findUnversionedFiles(dir); // already in the library, but without a version
+  const unversioned = incoming ? [] : await findUnversionedFiles(dir); // already in the library, but without a version
   const owner = new Map(Object.entries(index).filter(([, e]) => e.versions[UNVERSIONED]).map(([id, e]) => [e.versions[UNVERSIONED], id]));
-  const names = [...(await findUnmanagedPdfs(dir)), ...unversioned];
+  const names = incoming ? [incoming.name] : [...(await findUnmanagedPdfs(dir)), ...unversioned];
   const lower = (n) => n.toLowerCase(); // Macs and Windows treat A.pdf and a.pdf as the same file
   const existing = new Set((await listFiles(dir)).map(lower));
   const items = [];
@@ -276,7 +277,7 @@ async function planImport(dir, { report = () => {}, isCancelled = () => false } 
     const item = { name: names[i], notes: [] };
     items.push(item);
     try {
-      const file = await (await dir.getFileHandle(names[i])).getFile();
+      const file = incoming || (await (await dir.getFileHandle(names[i])).getFile());
       let scan = null;
       if (file.size <= MAX_SCAN_BYTES) scan = await scanPdf(file);
       Object.assign(item, identify(names[i], scan));
@@ -369,7 +370,7 @@ async function planImport(dir, { report = () => {}, isCancelled = () => false } 
       Object.assign(it, { title: known.title || "", authors: known.authors || [], authorCount: known.authorCount || 0, doi: (it.crossref && it.crossref.doi) || "", journal: bibcodeJournal(it.bibcode) });
       it.newName = bibcodeFileName(it.bibcode);
       const saved = index[key] && index[key].journal && index[key].journal.file;
-      if (saved && saved !== it.name && existing.has(lower(saved))) {
+      if (saved && (incoming || saved !== it.name) && existing.has(lower(saved))) {
         it.status = "duplicate";
         it.why = tr("import.why.dupjournal", { name: saved });
         continue;
@@ -385,7 +386,7 @@ async function planImport(dir, { report = () => {}, isCancelled = () => false } 
       if (!it.version) it.notes.push("import.note.nover");
       it.newName = arxivFileName(it.id, it.version);
       const saved = index[it.id] && index[it.id].versions[it.version || UNVERSIONED];
-      if (saved && saved !== it.name && existing.has(lower(saved))) { // (a record of a file that is gone does not count)
+      if (saved && (incoming || saved !== it.name) && existing.has(lower(saved))) { // (a record of a file that is gone does not count)
         it.status = "duplicate";
         it.why = tr("import.why.dupversion", { name: saved });
         continue;
@@ -399,7 +400,7 @@ async function planImport(dir, { report = () => {}, isCancelled = () => false } 
       if (!meta || !meta.title) it.arxivId = null; // the arXiv entry could not be read: record it as a journal-only paper
       it.newName = journalFileName(it.doi);
       const saved = index[key] && index[key].journal && index[key].journal.file;
-      if (saved && saved !== it.name && existing.has(lower(saved))) {
+      if (saved && (incoming || saved !== it.name) && existing.has(lower(saved))) {
         it.status = "duplicate";
         it.why = tr("import.why.dupjournal", { name: saved });
         continue;
@@ -408,9 +409,9 @@ async function planImport(dir, { report = () => {}, isCancelled = () => false } 
       if (it.source === "title") it.notes.push("import.note.title");
     }
     if (it.source === "name") it.notes.push("import.note.name");
-    if (it.newName === it.name) {
+    if (it.newName === it.name && !incoming) {
       it.status = "same";
-    } else if (existing.has(lower(it.newName)) && lower(it.newName) !== lower(it.name)) {
+    } else if (existing.has(lower(it.newName)) && (incoming || lower(it.newName) !== lower(it.name))) {
       it.status = "duplicate";
       it.why = tr("import.why.exists", { name: it.newName });
     } else if (taken.has(lower(it.newName))) {
@@ -468,7 +469,10 @@ async function renameFile(dir, oldName, newName) {
 
 // Copy a file to a new name (that is not the same file) and check the size; a half-written copy is removed.
 async function copyFile(dir, from, to) {
-  const file = await (await dir.getFileHandle(from)).getFile();
+  await writeCopy(dir, await (await dir.getFileHandle(from)).getFile(), to);
+}
+
+async function writeCopy(dir, file, to) {
   const target = await dir.getFileHandle(to, { create: true });
   try {
     const writable = await target.createWritable();
@@ -545,4 +549,15 @@ async function applyImport(dir, items, { report = () => {}, isCancelled = () => 
   }
   await flush();
   return result;
+}
+
+// Put a copy of a file dropped on the library into the folder (never over another file) and record it.
+// `it` is its entry of planImport(dir, { incoming: file }). Returns the paper's key in the index.
+async function addDroppedFile(dir, file, it) {
+  if ((await listFiles(dir)).some((n) => n.toLowerCase() === it.newName.toLowerCase())) throw new Error(tr("import.why.exists", { name: it.newName }));
+  await writeCopy(dir, file, it.newName);
+  await updateIndex(dir, async (papers) => {
+    await addImportedToIndex(dir, papers, { ...it, name: it.newName });
+  });
+  return it.kind === "ads" ? "ads:" + it.bibcode : it.kind === "arxiv" ? it.id : it.arxivId || "doi:" + it.doi;
 }

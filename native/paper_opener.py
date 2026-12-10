@@ -11,6 +11,7 @@ import glob
 import json
 import os
 import plistlib
+import re
 import shlex
 import shutil
 import struct
@@ -314,11 +315,32 @@ def describe_viewer(viewer):
     return {"name": os.path.basename(words[0]), "path": shutil.which(words[0]) or ""}
 
 
+# ---- For developers: where Papurr's folder is ----
+# Settings → For developers shows a command to copy into a terminal; the helper only tells the folder, it starts nothing.
+APP_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+def dev_info():
+    return {"ok": True, "folder": APP_DIR, "git": os.path.isdir(os.path.join(APP_DIR, ".git"))}
+
+
 def handle(message):
     action = message.get("action")
+    if action == "dev_info":
+        return dev_info()
     if action == "ping":
         viewer_command(message.get("viewer", ""))  # raises if the app is missing
         return {"ok": True, "app": describe_viewer(message.get("viewer", ""))}
+    if action == "make_app":  # Papurr.app in the user's Applications folder (macOS; Settings, on a click)
+        if not IS_MAC:
+            raise RuntimeError("Only on macOS")
+        ext_id = message.get("extensionId", "")
+        if not re.fullmatch(r"[a-p]{32}", ext_id):
+            raise RuntimeError("The extension's ID is missing")
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+        import make_app
+        path = make_app.build(ext_id, os.path.join(APP_DIR, "extension", "icons"), os.environ.get("PAPURR_APPS_DIR") or None)  # (the variable is for the tests)
+        return {"ok": True, "path": path}
     if action == "locate":  # the full path of the papers folder (shown in Settings)
         folder = find_folder(message.get("token", ""))
         if not folder:

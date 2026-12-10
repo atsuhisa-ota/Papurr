@@ -23,6 +23,7 @@ const fileRow = document.getElementById("file-row");
 const pageParams = new URLSearchParams(location.search);
 const paperId = pageParams.get("id");
 const summaryPanel = document.getElementById("summary-panel");
+const reasonPanel = document.getElementById("reason-panel");
 
 let dir = null;
 let paperEntry = null; // the paper's index entry
@@ -401,7 +402,7 @@ function reasonButton(lang, replaceKey, key, keyEst) {
   }
   const prompt = buildReasonPrompt({ profile: aiState.profile, paper: aiState.arxiv, lang });
   const tokens = estimateRun(prompt, REASON_OUTPUT_TOKENS, aiCommandOf(aiState.settings)).total;
-  const b = el("button", tr(aiState.settings.showEstimate ? keyEst : key, { ...vars, tokens: shortTokens(tokens) }));
+  const b = el("button", tr(aiState.settings.showEstimate ? keyEst : key, { ...vars, tokens: shortTokens(tokens) }) + aiTimeSuffix("reason", prompt));
   b.title = tr("note.block.redo.tip");
   b.addEventListener("click", (event) => redoReason(event, lang, replaceKey, prompt));
   return b;
@@ -412,7 +413,8 @@ async function redoReason(event, lang, replaceKey, prompt) {
   const job = aiRun(aiClick(event), { kind: "reason", items: 1, prompt, schema: REASON_ANSWER_SCHEMA, timeout: 120 });
   redoing = { job, since: Date.now(), name: "reason", label: "reason.working" };
   renderBlocks();
-  const busy = startBusy(tr("reason.working", modelAndEffort()));
+  renderReasonPanel();
+  const busy = startBusy(tr("reason.working", modelAndEffort()) + aiTimeSuffix("reason", prompt));
   try {
     const reply = await job.promise;
     const text = parseReasonAnswer(reply.result);
@@ -435,6 +437,7 @@ async function redoReason(event, lang, replaceKey, prompt) {
     endBusy(busy);
     redoing = null;
     renderBlocks();
+    renderReasonPanel();
   }
 }
 
@@ -472,7 +475,44 @@ async function prepareSummary(lang, replaceKey) {
   renderBlocks();
 }
 
+// A note without "why recommended" can get one here, in two steps: the abstract is asked from arXiv on a click (no
+// quota); then the button with the estimate asks the AI (redoReason).
+let wantReason = false;
+function renderReasonPanel() {
+  reasonPanel.textContent = "";
+  const offer = aiState && aiState.profile && isArxivKey(paperId) && loaded && !Object.keys(loaded.note.blocks).some((k) => noteBlockName(k) === "reason");
+  reasonPanel.hidden = !offer;
+  if (!offer) return;
+  const head = el("div", undefined, "section-head");
+  head.append(el("h3", tr("note.block.reason")));
+  const actions = el("div", undefined, "actions");
+  if (redoing && redoing.name === "reason") {
+    const cancel = el("button", tr("common.cancel"));
+    cancel.onclick = () => redoing && redoing.job.cancel();
+    reasonPanel.append(head, el("p", tr("reason.working", modelAndEffort()), "status"), cancel);
+    return;
+  }
+  if (wantReason && aiState.arxiv) actions.append(reasonButton(outLang, "", "today.reason.button", "today.reason.button.est"));
+  else {
+    const start = el("button", tr("note.reason.start"));
+    start.disabled = wantReason;
+    start.onclick = async () => {
+      wantReason = true;
+      renderReasonPanel();
+      await loadArxivData(true);
+      if (!aiState.arxiv) {
+        say(aiState.error || tr("reason.noabstract"));
+        wantReason = false;
+      }
+      renderReasonPanel();
+    };
+    actions.append(start);
+  }
+  reasonPanel.append(head, actions);
+}
+
 function renderSummaryPanel() {
+  renderReasonPanel();
   summaryPanel.textContent = "";
   const offer = !sumState && aiState && isArxivKey(paperId) && loaded && !Object.keys(loaded.note.blocks).some((k) => noteBlockName(k) === "summary");
   summaryPanel.hidden = !sumState && !offer;
@@ -493,7 +533,7 @@ function renderSummaryPanel() {
     const vars = { id: paperId + s.version, lang: languageLabel(s.lang), text: s.textTokens.toLocaleString(), tokens: s.estimate.total.toLocaleString() };
     summaryPanel.append(el("p", tr(aiState.settings.showEstimate ? "summary.ready" : "summary.ready.plain", vars)));
     if (s.long) summaryPanel.append(el("p", tr("summary.long"), "warning"));
-    const run = el("button", tr(aiState.settings.showEstimate ? "summary.run" : "summary.run.plain", { tokens: shortTokens(s.estimate.total) }), "rank-btn");
+    const run = el("button", tr(aiState.settings.showEstimate ? "summary.run" : "summary.run.plain", { tokens: shortTokens(s.estimate.total) }) + aiTimeSuffix("summary", s.prompt), "rank-btn");
     run.title = tr(aiState.settings.showEstimate ? "summary.run.tip" : "summary.run.tip.plain", { tokens: s.estimate.total.toLocaleString() });
     run.addEventListener("click", (event) => runSummary(event));
     const cancel = el("button", tr("common.cancel"));
@@ -527,7 +567,7 @@ async function runSummary(event) {
   const job = aiRun(aiClick(event), { kind: "summary", items: 1, prompt: ready.prompt, schema: SUMMARY_ANSWER_SCHEMA, timeout: 600 });
   sumState = { phase: "running", job, since: Date.now() };
   renderSummaryPanel();
-  const busy = startBusy(tr("summary.working", modelAndEffort()));
+  const busy = startBusy(tr("summary.working", modelAndEffort()) + aiTimeSuffix("summary", ready.prompt));
   try {
     const reply = await job.promise;
     const text = parseSummaryAnswer(reply.result);
@@ -581,7 +621,7 @@ function translateSummaryButton(block, fromLang) {
   const prompt = buildTranslatePrompt({ text: block.body, lang: outLang });
   const tokens = estimateRun(prompt, translateOutputTokens(block.body), aiCommandOf(aiState.settings)).total;
   const vars = { lang: languageLabel(outLang), tokens: shortTokens(tokens) };
-  const b = el("button", tr(aiState.settings.showEstimate ? "summary.translate" : "summary.translate.plain", vars));
+  const b = el("button", tr(aiState.settings.showEstimate ? "summary.translate" : "summary.translate.plain", vars) + aiTimeSuffix("translation", prompt));
   b.title = tr("summary.translate.tip");
   b.addEventListener("click", (event) => translateSummary(event, prompt, fromLang, block.attrs.version || ""));
   return b;
@@ -593,7 +633,7 @@ async function translateSummary(event, prompt, fromLang, version) {
   const job = aiRun(aiClick(event), { kind: "translation", items: 1, prompt, schema: TRANSLATE_ANSWER_SCHEMA, timeout: 300 });
   redoing = { job, since: Date.now(), name: "summary", label: "translate.working" };
   renderBlocks();
-  const busy = startBusy(tr("translate.working", modelAndEffort()));
+  const busy = startBusy(tr("translate.working", modelAndEffort()) + aiTimeSuffix("translation", prompt));
   try {
     const reply = await job.promise;
     const text = parseTranslateAnswer(reply.result);
@@ -701,6 +741,17 @@ async function load() {
   const before = (await readIndex(dir))[paperId];
   outLang = aiOutputLang(await getAiSettings());
   if (!before && pageParams.get("summarize") === "1" && /^(?!doi:)/.test(paperId)) return loadPending();
+  // "Make a note" for a paper that is not saved (Today's arXiv): the entry holds the note only, no PDF.
+  if (!before && pageParams.get("new") === "1" && isArxivKey(paperId)) {
+    say(tr("busy.fetching"));
+    const paper = await fetchArxivPaper(paperId);
+    await updateIndex(dir, (papers) => {
+      if (papers[paperId]) return;
+      const now = new Date().toISOString();
+      papers[paperId] = { title: paper.title || "", authors: (paper.authors || []).slice(0, MAX_AUTHORS), authorCount: paper.authorCount || 0, added: now, modified: now, versions: {} };
+    });
+    return load();
+  }
   if (!before) return say(tr("note.notinlibrary"));
   const existed = !!before.note && (await readFileText(dir, before.note)) !== null;
   fileName = await withBusy(tr("busy.loading"), () => ensureNote(dir, paperId));
@@ -765,13 +816,16 @@ async function loadPending() {
 }
 
 function fail(e) {
-  if (e instanceof IndexError) say(e.message + (e.kind !== "newer" ? tr("err.repair") : ""));
+  logProblem("note", e);
+  if (e.name === "StalledError") showStalled(msgEl, e);
+  else if (e instanceof IndexError) say(e.message + (e.kind !== "newer" ? tr("err.repair") : ""));
   else if (e.name === "NotFoundError") say(tr("folder.notfound"));
   else say(tr("err.generic", { msg: e.message }));
 }
 
 async function main() {
   await i18nReady;
+  syncAiCache(); // (the AI results kept in the folder: what another computer made is there at the next opening)
   editBtn.textContent = tr("note.edit");
   saveBtn.textContent = tr("note.save");
   cancelBtn.textContent = tr("common.cancel");
@@ -813,7 +867,7 @@ async function main() {
     }
   };
 
-  if ((await dir.queryPermission({ mode: "readwrite" })) !== "granted") {
+  if ((await folderPermission(dir)) !== "granted") {
     say(tr("grant.msg", { name: dir.name }));
     grantBtn.hidden = grantHint.hidden = false;
     grantBtn.onclick = async () => {

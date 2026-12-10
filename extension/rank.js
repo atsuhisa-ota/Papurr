@@ -39,6 +39,17 @@ const RANK_RULES = [
   "- Within a band, give different scores to papers you can tell apart; give equal scores only when the relevance is really the same.",
 ];
 
+// The researcher's own answers about earlier papers (the newest ones): examples for the scoring, not rules of their own.
+const RANK_REACTIONS_CAP = 20;
+function reactionLines(feedback) {
+  const all = Object.values(feedback || {}).filter((f) => f.t).sort((a, b) => b.at.localeCompare(a.at));
+  const of = (v) => all.filter((f) => f.v === v).slice(0, RANK_REACTIONS_CAP).map((f) => "- " + oneLine(f.t));
+  const parts = [["interested", "The researcher said these earlier papers match their interests:"], ["some", "These only partly:"], ["not", "These do not:"]]
+    .map(([v, head]) => [head, of(v)]).filter(([, list]) => list.length);
+  if (!parts.length) return [];
+  return ["<<<ANSWERS ABOUT EARLIER PAPERS", ...parts.flatMap(([head, list]) => [head, ...list]), ">>>", "Score papers that resemble these accordingly.", ""];
+}
+
 function buildRankPrompt({ profile, papers, level }) {
   const s = profile.settings;
   const list = (items) => (items.length ? items.map(oneLine).join("; ") : "(none)");
@@ -53,6 +64,7 @@ function buildRankPrompt({ profile, papers, level }) {
     "Topics the researcher wants emphasized: " + list(s.add),
     "Topics the researcher wants ignored (papers mainly about them should score low): " + list(s.exclude),
     "",
+    ...reactionLines(profile.feedback),
     "<<<PAPERS",
     ...papers.map((p) => "id: " + p.id + "\nTitle: " + oneLine(p.title) + (level === "abstract" && p.abstract ? "\nAbstract: " + oneLine(p.abstract).slice(0, RANK_ABSTRACT_CAP) : "")),
     ">>>",
@@ -78,11 +90,16 @@ function parseRankAnswer(result, askedIds) {
 }
 
 // ---- the score cache (this browser) ----
+// Scores are kept at least as long as the announcement days chosen in Settings stay listed (weekdays, so about 7/5 as
+// many calendar days, plus a week), so that a ranking that used quota does not vanish before its list.
+const rankScoreDays = (announcementDays) => Math.max(RANK_SCORE_DAYS, Math.ceil(((Number(announcementDays) || 5) * 7) / 5) + 7);
 async function getScores(stamp, now = Date.now()) {
   const { aiScores } = await chrome.storage.local.get("aiScores");
   if (!aiScores || aiScores.stamp !== stamp || typeof aiScores.scores !== "object") return {};
   const fresh = {};
-  for (const [id, e] of Object.entries(aiScores.scores)) if (e && now - Date.parse(e.at) < RANK_SCORE_DAYS * 86400000) fresh[id] = e;
+  const { todayDays } = await chrome.storage.local.get("todayDays");
+  const keep = rankScoreDays(todayDays);
+  for (const [id, e] of Object.entries(aiScores.scores)) if (e && now - Date.parse(e.at) < keep * 86400000) fresh[id] = e;
   return fresh;
 }
 
@@ -93,6 +110,7 @@ async function saveScores(stamp, newScores, now = Date.now(), model = "") {
   const at = new Date(now).toISOString();
   for (const [id, s] of newScores) scores[id] = { s, at, model };
   await chrome.storage.local.set({ aiScores: { stamp, scores } });
+  syncAiCacheSoon(); // (the file in the papers folder follows: history 148)
   return scores;
 }
 

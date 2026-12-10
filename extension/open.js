@@ -1,4 +1,5 @@
-// Open a paper from the papers folder; if it is not saved yet, save it first. Three kinds of request:
+// The page that opens a paper from the papers folder; if it is not saved yet, it is saved first (the work is in open-core.js;
+// background.js does it without this page when it can). Kinds of request:
 //   ?id=2301.12345[&v=v2]   an arXiv paper (no version = the latest one)
 //   ?id=<key>&local=1       the newest saved copy, without going online (used by the library)
 //   ?id=<key>&journal=1     the saved journal version (used by the library)
@@ -26,184 +27,17 @@ const journalPdfUrl = params.get("pdf");
 const adsBibcode = params.get("ads");
 const sourceTab = Number(params.get("src")) || null; // the publisher tab where the PDF link was clicked
 const manualEl = document.getElementById("manual");
-
-// Strip characters not allowed in file names (also replaces the "/" in old-style IDs like hep-th/9901001)
-const safe = (s) => s.replace(/[\\/:*?"<>|\s]+/g, "_");
-
-// Find the saved file to open: the given version, or the newest saved one if version is null.
-async function findExisting(dir, id, version) {
-  const entry = (await readIndex(dir))[id];
-  if (!entry) return null;
-  const key = version || sortedVersions(entry).pop();
-  const file = entry.versions[key];
-  if (!file) return null;
+const say = (text) => (msgEl.textContent = text);
+const parseAuthors = () => {
   try {
-    return await dir.getFileHandle(file);
+    return JSON.parse(params.get("authors") || "[]").filter((a) => typeof a === "string");
   } catch (e) {
-    return null; // file was deleted by hand
+    return [];
   }
-}
-
-async function findJournal(dir, id) {
-  const entry = (await readIndex(dir))[id];
-  if (!entry || !entry.journal) return null;
-  try {
-    return await dir.getFileHandle(entry.journal.file);
-  } catch (e) {
-    return null;
-  }
-}
-
-async function writeFile(dir, name, blob) {
-  const fileHandle = await dir.getFileHandle(name, { create: true });
-  const writable = await fileHandle.createWritable();
-  await writable.write(blob);
-  await writable.close();
-  return fileHandle;
-}
-
-// A PDF already in the folder under the name Papurr would give the download (put there by hand, or by another program,
-// and not in the library yet): it is used as it is and never overwritten (it may carry the user's annotations).
-// Returns its handle, null if there is no such file; a file of that name that is not a PDF is left alone (error).
-async function existingPdf(dir, name) {
-  let handle;
-  try {
-    handle = await dir.getFileHandle(name);
-  } catch (e) {
-    if (e.name === "NotFoundError") return null;
-    throw e;
-  }
-  if ((await (await handle.getFile()).slice(0, 5).text()) !== "%PDF-") throw new Error(tr("dl.exists", { name }));
-  msgEl.textContent = tr("dl.adopted", { name });
-  return handle;
-}
-
-async function download(dir, id, version, known) {
-  msgEl.textContent = tr("dl.arxiv", { id, ver: version || "" });
-  const { latestVersion, ...meta } = known || (await fetchMetadata(id)); // (`known`: already asked in this same action)
-  const target = version || latestVersion; // may be null if arXiv's API was unreachable
-  if (!meta.title) Object.assign(meta, givenMetadata());
-  const name = safe(id) + (target || "") + ".pdf";
-  let fileHandle = await existingPdf(dir, name);
-  if (!fileHandle) {
-    const res = await fetch("https://arxiv.org/pdf/" + id + (target || ""));
-    if (!res.ok) throw new Error(tr("dl.failed", { status: res.status }));
-    fileHandle = await writeFile(dir, name, await res.blob());
-  }
-
-  await updateIndex(dir, async (index) => {
-    const entry = (index[id] = index[id] || { ...meta, added: new Date().toISOString(), versions: {} });
-    if (!entry.title && meta.title) Object.assign(entry, meta);
-    entry.versions[target || UNVERSIONED] = name;
-    // A journal-only entry for the same DOI (saved earlier) now belongs to this arXiv entry (with its tags and note).
-    await absorbDoiEntry(dir, index, id, meta.doi);
-    touch(entry);
-  });
-  return fileHandle;
-}
-
-// Title and authors handed over in the URL (by Today's arXiv), for when arXiv's API does not answer.
-function givenMetadata() {
-  let authors = [];
-  try {
-    authors = JSON.parse(params.get("authors") || "[]").filter((a) => typeof a === "string");
-  } catch (e) {}
-  const title = (params.get("title") || "").trim();
-  return title ? { title, authors: authors.slice(0, MAX_AUTHORS), authorCount: Math.max(Number(params.get("n")) || 0, authors.length) } : {};
-}
-
-// Save a journal PDF under its DOI and link it to the arXiv entry of the same paper, if there is one.
-// ---- When the publisher refuses the extension's own request ----
-// Some publishers (bot protection, cookies) refuse a request that comes from the extension's page, although the same
-// PDF opens when the link is followed on their site. Then the publisher's own page (the tab where the user clicked)
-// is asked to fetch exactly that PDF, once: as a request of that site it carries the site's own cookies, like
-// "open the PDF the normal way". Nothing else of the page is read or changed, and only a PDF of the same site is fetched.
-const PAGE_FETCH_MAX = 40 * 1024 * 1024; // bytes
-
-// Runs inside the publisher's page, in Chrome's separate world for extensions (it does not see the page's scripts).
-async function pagePdfFetch(url, max) {
-  try {
-    const res = await fetch(url, { credentials: "include" });
-    if (!res.ok) return { ok: false, status: res.status };
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (bytes.length > max) return { ok: false, status: "toolarge" };
-    if (String.fromCharCode(...bytes.subarray(0, 5)) !== "%PDF-") return { ok: false, status: "notpdf" };
-    let text = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return { ok: true, data: btoa(text) };
-  } catch (e) {
-    return { ok: false, status: "error" };
-  }
-}
-
-const siteOf = (host) => host.split(".").slice(-2).join(".");
-
-// The PDF as a Blob, fetched through the publisher's tab, or null (no tab, another site, refused, not a PDF, ...).
-async function fetchThroughPage(tabId, pdfUrl) {
-  if (!tabId || !chrome.scripting) return null;
-  try {
-    const tab = await chrome.tabs.get(tabId);
-    const page = new URL(tab.url), pdf = new URL(pdfUrl);
-    if (page.protocol !== "https:" || pdf.protocol !== "https:" || siteOf(page.hostname) !== siteOf(pdf.hostname)) return null;
-    const [first] = await chrome.scripting.executeScript({ target: { tabId }, func: pagePdfFetch, args: [pdfUrl, PAGE_FETCH_MAX] });
-    const r = first && first.result;
-    if (!r || !r.ok || typeof r.data !== "string") return null;
-    return new Blob([Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0))], { type: "application/pdf" });
-  } catch (e) {
-    return null; // the tab was closed, moved on, or the script could not run there
-  }
-}
-
-// The PDF at `pdfUrl` as a Blob: the extension's own request, else (refused, or not a PDF) through the page where the link
-// was clicked. Throws with the reason if neither works.
-async function fetchPdf(pdfUrl) {
-  let blob = null, refusal = "";
-  try {
-    const res = await fetch(pdfUrl, { credentials: "include" });
-    if (!res.ok) refusal = tr("dl.refused", { status: res.status });
-    else {
-      const b = await res.blob();
-      if ((await b.slice(0, 5).text()) === "%PDF-") blob = b;
-      else refusal = tr("dl.notpdf");
-    }
-  } catch (e) {
-    refusal = e.message;
-  }
-  if (!blob) {
-    msgEl.textContent = tr("dl.viapage");
-    blob = await fetchThroughPage(sourceTab, pdfUrl);
-    if (!blob) throw new Error(refusal);
-  }
-  return blob;
-}
-
-async function downloadJournal(dir, doi, pdfUrl) {
-  msgEl.textContent = tr("dl.journal", { doi });
-  let name = journalFileName(doi);
-  // Two different DOIs must never share a file name: add a short code if the name is taken by another paper.
-  const taken = Object.values(await readIndex(dir)).some((e) => e.journal && e.journal.file === name && (e.journal.doi || e.doi || "").toLowerCase() !== doi);
-  if (taken) name = name.replace(/\.pdf$/, "-" + shortHash(doi) + ".pdf");
-  const fileHandle = (await existingPdf(dir, name)) || (await writeFile(dir, name, await fetchPdf(pdfUrl)));
-
-  msgEl.textContent = tr("open.lookup");
-  const [cr, arxiv] = await Promise.all([fetchJournalMetadata(doi), findArxivIdForDoi(doi)]);
-  const key = arxiv || "doi:" + doi;
-
-  // New paper: use arXiv's title/authors when the arXiv ID is known, otherwise Crossref's.
-  let base = { title: cr.title, authors: cr.authors, authorCount: cr.authorCount };
-  if (arxiv) {
-    const { latestVersion, doi: _doi, ...meta } = await fetchMetadata(arxiv);
-    if (meta.title) base = meta;
-  }
-  await updateIndex(dir, async (index) => {
-    const entry = (index[key] = index[key] || { ...base, added: new Date().toISOString(), versions: {} });
-    entry.doi = doi;
-    entry.journal = { file: name, doi, name: cr.journalName, year: cr.year };
-    if (arxiv) await absorbDoiEntry(dir, index, key, doi); // merge with an earlier journal-only entry (or a note-only one)
-    touch(entry);
-  });
-  return { fileHandle, key };
-}
+};
+// What the address asks for, as open-core.js takes it.
+const req = { id: arxivId, version: wantedVersion, local: localOnly, journal: journalOnly, save: saveOnly, doi: journalDoiParam, pdf: journalPdfUrl,
+  bibcode: adsBibcode, title: params.get("title") || "", authors: parseAuthors(), n: Number(params.get("n")) || 0, src: sourceTab };
 
 // Show a PDF, in a Chrome tab or in the external PDF app, depending on the setting.
 async function show(fileHandle) {
@@ -227,41 +61,9 @@ async function show(fileHandle) {
 }
 
 async function showInChrome(fileHandle) {
-  const file = await fileHandle.getFile();
+  const file = await noteSlowRead(fileHandle.getFile(), fileHandle.name);
   const url = URL.createObjectURL(new Blob([file], { type: "application/pdf" }));
   location.replace(url);
-}
-
-async function runJournalLink(dir) {
-  const doi = journalDoiParam.toLowerCase();
-  const index = await readIndex(dir);
-  for (const [key, entry] of Object.entries(index)) {
-    if (entry.journal && (entry.journal.doi || entry.doi || "").toLowerCase() === doi) {
-      const handle = await findJournal(dir, key);
-      if (handle) {
-        msgEl.textContent = tr("open.saved");
-        await markOpened(key);
-        await show(handle);
-        return;
-      }
-    }
-  }
-  const { fileHandle, key } = await downloadJournal(dir, doi, journalPdfUrl);
-  await markOpened(key);
-  await show(fileHandle);
-}
-
-// "Add to library": save the paper (unless it is saved already), then let the library show it.
-async function saveToLibrary(dir) {
-  let version = wantedVersion, known = null;
-  if (!version) {
-    msgEl.textContent = tr("open.checking");
-    known = await fetchMetadata(arxivId);
-    version = known.latestVersion;
-  }
-  if (!(await findExisting(dir, arxivId, version))) await download(dir, arxivId, version, known && known.title ? known : null);
-  msgEl.textContent = tr("save.done");
-  await handOverToLibrary(arxivId);
 }
 
 // Tell an open library tab (it answers "shown", comes to the front and highlights the paper) and close this tab;
@@ -291,70 +93,21 @@ function goTo(url) {
   location.replace(url);
 }
 
-// A scanned article of NASA ADS: kept under its bibcode ("ads:<bibcode>"), the PDF recorded like a journal version.
-async function runAdsLink(dir) {
-  const key = "ads:" + adsBibcode;
-  const handle = await findJournal(dir, key);
-  if (handle) {
-    msgEl.textContent = tr("open.saved");
-    await markOpened(key);
-    return show(handle);
-  }
-  msgEl.textContent = tr("dl.ads", { bibcode: adsBibcode });
-  const name = bibcodeFileName(adsBibcode);
-  const fileHandle = (await existingPdf(dir, name)) || (await writeFile(dir, name, await fetchPdf(journalPdfUrl)));
-  let authors = [];
-  try {
-    authors = JSON.parse(params.get("authors") || "[]").filter((a) => typeof a === "string");
-  } catch (e) {}
-  await updateIndex(dir, (index) => {
-    const entry = (index[key] = index[key] || { title: params.get("title") || "", authors: authors.slice(0, MAX_AUTHORS), authorCount: authors.length, added: new Date().toISOString(), versions: {}, bibcode: adsBibcode });
-    if (!entry.title && params.get("title")) entry.title = params.get("title");
-    entry.journal = { file: name, bibcode: adsBibcode, ...bibcodeJournal(adsBibcode) };
-    touch(entry);
-  });
-  await markOpened(key);
-  return show(fileHandle);
-}
-
 async function run(dir) {
-  if (saveOnly && arxivId) return saveToLibrary(dir);
-  if (adsBibcode && journalPdfUrl) return runAdsLink(dir);
-  if (journalDoiParam) return runJournalLink(dir);
-  if (journalOnly) {
-    const handle = await findJournal(dir, arxivId);
-    if (!handle) throw new Error(tr("err.nojournal"));
-    await markOpened(arxivId);
-    return show(handle);
+  const r = await prepareOpen(dir, req, say);
+  if (r.saved) {
+    say(tr("save.done"));
+    return handOverToLibrary(r.key);
   }
-  if (localOnly) {
-    const handle = (await findExisting(dir, arxivId, null)) || (await findJournal(dir, arxivId));
-    if (!handle) throw new Error(tr("err.nofile"));
-    msgEl.textContent = tr("open.saved");
-    await markOpened(arxivId);
-    return show(handle);
-  }
-  let version = wantedVersion, known = null;
-  if (!version) {
-    // A link without a version means "the latest version": ask arXiv which one that is (the answer is used again
-    // below if the paper has to be saved: one request, not two).
-    msgEl.textContent = tr("open.checking");
-    known = await fetchMetadata(arxivId);
-    version = known.latestVersion; // null if arXiv was unreachable
-  }
-  // If the latest version is unknown, fall back to the newest saved version.
-  let handle = await findExisting(dir, arxivId, version);
-  if (handle) {
-    msgEl.textContent = tr("open.saved");
-  } else {
-    handle = await download(dir, arxivId, version, known && known.title ? known : null);
-  }
-  await markOpened(arxivId);
-  await show(handle);
+  if (r.added) announceAdded(r.key); // (e.g. Today's arXiv ticks the paper it asked to be added and opened)
+  await markOpened(r.key);
+  await show(r.handle);
 }
 
 function fail(e) {
-  msgEl.textContent = tr("err.generic", { msg: e.message });
+  logProblem("open", e);
+  if (e.name === "StalledError") showStalled(msgEl, e);
+  else msgEl.textContent = tr("err.generic", { msg: e.message });
   if (e instanceof IndexError && e.kind !== "newer") msgEl.textContent += tr("err.repair");
   if (e.name === "NotFoundError") msgEl.textContent = tr("folder.notfound");
   if (journalPdfUrl) {
@@ -375,14 +128,14 @@ async function main() {
     msgEl.textContent = tr("open.nopaper");
     return;
   }
-  const dir = await loadDir();
-  workDir = dir;
-  if (!dir) {
-    msgEl.textContent = tr("open.nofolder");
-    return;
-  }
   try {
-    if ((await dir.queryPermission({ mode: "readwrite" })) !== "granted") {
+    const dir = await loadDir();
+    workDir = dir;
+    if (!dir) {
+      msgEl.textContent = tr("open.nofolder");
+      return;
+    }
+    if ((await folderPermission(dir)) !== "granted") {
       msgEl.textContent = tr("grant.msg", { name: dir.name });
       grantBtn.hidden = false;
       grantHint.hidden = false;

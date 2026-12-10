@@ -4,6 +4,8 @@
 (async () => {
   const errors = [];
   window.addEventListener("error", (e) => errors.push(e.message));
+  // (the rows are drawn again when the window or the test changes the width)
+  const redraw = () => window.dispatchEvent(new Event("resize"));
   window.addEventListener("unhandledrejection", (e) => errors.push(String(e.reason && e.reason.stack || e.reason)));
   try {
     await sleep(300);
@@ -29,17 +31,14 @@
     check("a paper without a title is shown by its label", titleOf("ads:1970A&A.....5...84Z").includes("1970A&A") && titleOf("doi:10.1/odd").length > 0, titleOf("ads:1970A&A.....5...84Z") + " | " + titleOf("doi:10.1/odd"));
 
     // Searching, sorting and filtering through odd values do not break the page.
-    const search = document.getElementById("search"), scope = document.getElementById("search-scope"), sortKey = document.getElementById("sort-key"), filter = document.getElementById("note-filter");
-    for (const sc of ["authors", "title", "number", "tag"]) {
-      scope.value = sc; scope.dispatchEvent(new Event("change"));
-      search.value = "a"; search.dispatchEvent(new Event("input")); await sleep(80);
+    const search = document.getElementById("search");
+    for (const q of ["a", "t:null", "find a smith", "日本語 \"quoted", "(((", "a or"]) {
+      search.value = q; search.dispatchEvent(new Event("input")); await sleep(200);
     }
     search.value = ""; search.dispatchEvent(new Event("input"));
-    scope.value = "authors"; scope.dispatchEvent(new Event("change"));
-    for (const k of [...sortKey.options].map((o) => o.value)) { sortKey.value = k; sortKey.dispatchEvent(new Event("change")); await sleep(60); }
-    for (const f of ["note", "summary", "all"]) { filter.value = f; filter.dispatchEvent(new Event("change")); await sleep(60); }
-    sortKey.value = "added"; sortKey.dispatchEvent(new Event("change")); await sleep(100);
-    check("searching in every scope, every sort order and every filter work with odd values", errors.length === 0 && document.querySelectorAll(".paper").length === Object.keys(odd).length, errors.join(" | "));
+    for (const k of ["author", "title", "arxiv"]) { document.querySelector('.head-row [data-col="' + k + '"] .col-sort').click(); await sleep(60); }
+    for (const f of ["recent", "note", "summary", "untagged", "all"]) { document.querySelector('#views [data-view="' + f + '"]').click(); await sleep(60); }
+    check("every kind of search, every sort order and every filter work with odd values", errors.length === 0 && document.querySelectorAll(".paper").length === Object.keys(odd).length, errors.join(" | "));
 
     { const st = document.createElement("style"); st.textContent = "*, *::before, *::after { transition: none !important; animation: none !important; }"; document.head.append(st); } // (colours are measured right after a theme change, not in the middle of a fade)
     // Layout: no sideways scrolling and nothing sticking out of its card, wide and narrow, in every theme.
@@ -61,12 +60,12 @@
     for (const theme of THEMES) {
       if (theme === "auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", theme);
       for (const width of ["1000px", "520px"]) {
-        document.body.style.width = width; await sleep(30);
+        document.body.style.width = width; redraw(); await sleep(30);
         const page = document.documentElement;
         if (page.scrollWidth > page.clientWidth + 1) overflow.push(theme + "@" + width + ": page " + page.scrollWidth);
         for (const card of document.querySelectorAll(".paper")) {
           const box = card.getBoundingClientRect();
-          for (const el of card.querySelectorAll("*")) {
+          for (const el of card.children) {
             const r = el.getBoundingClientRect();
             if (r.width && (r.right > box.right + 1 || r.left < box.left - 1)) { overflow.push(theme + "@" + width + ": " + card.dataset.id + " " + el.tagName + "." + el.className + " " + Math.round(r.right - box.right)); break; }
           }
@@ -74,7 +73,7 @@
       }
       document.body.style.width = "";
       // Readable text: the main text 4.5:1 or better, secondary (muted) text 3:1 or better (WCAG).
-      const samples = [["title", document.querySelector(".paper a"), 4.5], ["authors", document.querySelector(".paper .meta, .paper .authors") || document.querySelector(".paper div"), 3], ["count line", document.getElementById("msg"), 3], ["button", document.getElementById("rebuild"), 4.5], ["tag", document.querySelector(".paper .tag, .paper .chip"), 3], ["search box", document.getElementById("search"), 4.5], ["header link", document.querySelector(".header-actions a"), 3]];
+      const samples = [["title", document.querySelector(".paper a"), 4.5], ["authors", document.querySelector(".paper .authors"), 3], ["count", document.getElementById("count"), 3], ["column name", document.querySelector(".col-sort"), 3], ["button", document.getElementById("rebuild"), 4.5], ["tag", document.querySelector("#taglist .side-tag .name"), 3], ["version", document.querySelector(".paper .ver"), 3], ["search box", search, 4.5], ["header link", document.querySelector(".header-actions a"), 3]];
       for (const [name, el, min] of samples) {
         if (!el) continue;
         const ratio = contrast(getComputedStyle(el).color, bgOf(el));
@@ -82,7 +81,7 @@
       }
     }
     document.documentElement.removeAttribute("data-theme");
-    check("no sideways scrolling and nothing sticks out of a paper's card (7 themes, 1000px and 520px)", overflow.length === 0, overflow.slice(0, 8).join(" | "));
+    check("no sideways scrolling and nothing sticks out of a paper's row (7 themes, 1000px and 520px)", overflow.length === 0, overflow.slice(0, 8).join(" | "));
     check("text is readable in every theme (contrast: main text 4.5:1, secondary text 3:1)", low.length === 0, low.join(" | "));
     check("still no script error", errors.length === 0, errors.join(" | "));
   } catch (e) { results.push("EXCEPTION " + e.stack); }

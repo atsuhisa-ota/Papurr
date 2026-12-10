@@ -1,0 +1,50 @@
+1. 起源・基本概念
+A. Berera, L.-Z. Fang, "Thermally induced density perturbations in the inflation era," Phys. Rev. Lett. 74, 1912 (1995) [astro-ph/9501024]
+ゆらぎの起源を量子ゆらぎではなく熱ゆらぎとする考えを初めて示した論文です。
+A. Berera, "Warm inflation," Phys. Rev. Lett. 75, 3218 (1995) [astro-ph/9509049]
+「warm inflation」を命名した基本論文です。インフラトンが散逸してインフレーション中も放射が残り続け、再加熱を必要としません。
+A. Berera, "Interpolating the stage of exponential expansion in the early universe: a possible alternative with no reheating," Phys. Rev. D 55, 3346 (1997)
+cold inflation とウォームインフレーションを連続的につなぐ枠組みを与えました。
+2. 微視的基礎と散逸係数
+A. Berera, M. Gleiser, R. O. Ramos, "Strong dissipative behavior in quantum field theory," Phys. Rev. D 58, 123508 (1998)
+場の量子論の第一原理から散逸項を導出しようとした初期の研究です。
+J. Yokoyama, A. Linde, "Is warm inflation possible?," Phys. Rev. D 60, 083509 (1999)
+強い散逸と熱補正による質量の問題が両立しにくいことを示した、重要な批判論文です。
+A. Berera, R. O. Ramos, "Construction of a robust warm inflation mechanism," Phys. Lett. B 567, 294 (2003)
+中間場を介する「two-stage」機構によって、上記5の批判を回避する道筋を示しました。
+I. G. Moss, C. Xiong, "Dissipation coefficients for supersymmetric inflationary models," hep-ph/0603266 (2006)
+超対称模型における散逸係数 Υ ∝ T³/φ² を導出しました。
+M. Bastero-Gil, A. Berera, R. O. Ramos, "Dissipation coefficients from scalar and fermion quantum field interactions," JCAP 09 (2011) 033
+散逸係数の計算として標準的に参照される論文です。
+M. Bastero-Gil, A. Berera, R. O. Ramos, J. G. Rosa, "General dissipation coefficient in low-temperature warm inflation," JCAP 01 (2013) 016
+低温領域で散逸係数がどう振る舞うかを一般的に整理しました。
+3. 密度ゆらぎ・非ガウス性
+L. M. H. Hall, I. G. Moss, A. Berera, "Scalar perturbations from warm inflation," Phys. Rev. D 69, 083525 (2004)
+摂動論の基本論文で、温度に依存する散逸の効果（成長モード）を取り入れています。
+C. Graham, I. G. Moss, "Density fluctuations from warm inflation," JCAP 07 (2009) 013
+散逸係数が温度に依存する場合に、スカラーゆらぎが大きく増幅されることを示しました。
+M. Bastero-Gil, A. Berera, I. G. Moss, R. O. Ramos, "Theory of non-Gaussianity in warm inflation," JCAP 12 (2014) 008
+非ガウス性 f_NL を体系的に扱った論文です。
+M. Mirbabayi, A. Gruzinov, "Shapes of non-Gaussianity in warm inflation," JCAP 02 (2023) 012
+ウォームインフレーションに特有のバイスペクトルの形状を解析しています。
+4. 具体的な模型
+M. Bastero-Gil, A. Berera, R. O. Ramos, J. G. Rosa, "Warm Little Inflaton," Phys. Rev. Lett. 117, 151301 (2016) [1604.08838]
+少数の場だけで実現できる模型で、熱補正の問題を対称性によって回避します。
+K. V. Berghaus, P. W. Graham, D. E. Kaplan, "Minimal warm inflation," JCAP 03 (2020) 034 [1910.07525]
+アクシオンとゲージ場のスファレロン過程を利用する模型で、近年最も注目されているものの一つです。
+M. Laine, S. Procacci, "Minimal warm inflation with complete medium response," JCAP 06 (2021) 031
+上記15の模型に、熱媒質の応答を完全に取り入れて解析しました。
+L. Visinelli, "Natural warm inflation," JCAP 09 (2011) 013
+natural inflation のポテンシャルをウォームインフレーションに適用しました。
+5. 観測的制約・スワンプランド
+S. Bartrum, M. Bastero-Gil, A. Berera, R. Cerezo, R. O. Ramos, J. G. Rosa, "The importance of being warm (during inflation)," Phys. Lett. B 732, 116 (2014)
+弱い散逸の領域でもテンソル・スカラー比 r が抑制されることを示しました。
+M. Motaharfar, V. Kamali, R. O. Ramos, "Warm inflation as a way out of the swampland," Phys. Rev. D 99, 063513 (2019)
+同時期の S. Das, Phys. Rev. D 99, 063514 (2019) と合わせて、スワンプランド予想と整合しうることを論じています。
+A. Berera, J. R. Calderón, "Trans-Planckian censorship and other swampland bothers addressed in warm inflation," Phys. Rev. D 100, 123530 (2019)
+TCC（Trans-Planckian 検閲予想）との整合性を議論しています。
+6. レビュー（最初に読むなら）
+A. Berera, I. G. Moss, R. O. Ramos, "Warm inflation and its microphysical basis," Rep. Prog. Phys. 72, 026901 (2009) [0808.1855]
+微視的基礎をまとめた定番のレビューです。
+V. Kamali, M. Motaharfar, R. O. Ramos, "Recent developments in warm inflation," Universe 9, 124 (2023) [2302.02827]
+2020年代前半までの進展を網羅しています。

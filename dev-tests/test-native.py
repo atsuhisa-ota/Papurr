@@ -648,5 +648,29 @@ print(json.dumps({"role": "assistant", "content": "```json\\n" + json.dumps({"sc
     r = ask_helper(msg, home3, extra_env=env)
     check("kimi run: refused unless signed in with the plan (no accidental API billing)", r["ok"] is False and r["code"] == "notsubscription" and ran() is None, r)
 
+# ---- For developers: the helper only says where Papurr's folder is ----
+with tempfile.TemporaryDirectory() as tmp:
+    sys.path.insert(0, NATIVE)
+    po = load("paper_opener")
+    started = []
+    po.spawn = lambda command: started.append(command)
+    info = po.handle({"action": "dev_info"})
+    check("dev: the folder is the one the helper lives in", info["folder"] == os.path.realpath(ROOT), info)
+    try:
+        po.handle({"action": "dev_open", "command": "claude"})
+        opened = True
+    except Exception:
+        opened = False
+    if sys.platform == "darwin":  # Papurr.app: built where the test says, with the extension's ID in its script
+        apps = touch_dir(tmp, "apps")
+        ext_id = "abcdefghijklmnopabcdefghijklmnop"
+        r = ask_helper({"action": "make_app", "extensionId": ext_id}, ai_home, extra_env={"PAPURR_APPS_DIR": apps})
+        app = os.path.join(apps, "Papurr.app")
+        source = subprocess.run(["osadecompile", app], capture_output=True, text=True).stdout
+        check("make_app: Papurr.app is built with its own icon and a script that finds the open window first", r["ok"] and r["path"] == app and os.path.exists(app + "/Contents/Resources/applet.icns") and not os.path.exists(app + "/Contents/Resources/Assets.car") and "chrome-extension://" + ext_id + "/" in source and "set index of w to 1" in source and "--app=" in source and "on reopen" in source, str(r) + source[:200])
+        bad = ask_helper({"action": "make_app", "extensionId": "../x"}, ai_home, extra_env={"PAPURR_APPS_DIR": apps})
+        check("make_app: a wrong ID is refused", not bad["ok"], str(bad))
+    check("dev: the helper opens no terminal any more", not opened and not started, started)
+
 print("\n".join(results))
 sys.exit(1 if failed else 0)

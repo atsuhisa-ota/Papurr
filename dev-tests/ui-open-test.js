@@ -4,6 +4,10 @@
   const out = [];
   try {
     await sleep(1200);
+    // (several lookups and file writes in a row: under load they take longer than any fixed wait, so wait until the
+    // page is no longer working; seen failing in the journal and ADS scenarios)
+    for (let i = 0; i < 100 && document.body.classList.contains("busy"); i++) await sleep(100);
+    await sleep(200);
     const calls = window.fetchCalls;
     const idxNow = () => { try { return fakeDir.text("index.json") ? idx() : {}; } catch (e) { return {}; } };
     const msg = document.getElementById("msg").textContent;

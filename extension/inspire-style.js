@@ -129,3 +129,29 @@ function inspireStyleMatcher(text) {
     return (p) => inspireStyleFieldMatches(p, "", words);
   }
 }
+
+// The table Library has one search box and no scope: is the text written in INSPIRE's syntax? Yes if it starts with "find",
+// uses a field with a colon (a:ota), or has a field word where a query has one: at the start, or after "(", and, or, not.
+// A field word inside ordinary text ("mass of a black hole") does not count.
+function isInspireQuery(text) {
+  const s = String(text);
+  if (/^\s*(find|fin)\s+\S/i.test(s)) return true;
+  if ([...s.matchAll(/(?:^|[\s(])([A-Za-z-]+):\S/g)].some((m) => INSPIRE_STYLE_FIELDS[m[1].toLowerCase()])) return true;
+  const tokens = inspireStyleTokens(s);
+  return tokens.some((t, i) => {
+    const before = tokens[i - 1], after = tokens[i + 1];
+    return t.type === "field" && (!before || before.type === "(" || before.type === "op") && !!after && (after.type === "word" || after.type === "(");
+  });
+}
+
+// Ordinary keywords: every word (a "quoted phrase" stays together) is somewhere in the paper: title, authors, number,
+// DOI, journal, tags, or the text of its note (`p.noteText`, when it has been read).
+function keywordMatcher(text) {
+  const words = [...String(text).matchAll(/"([^"]*)"|([^\s"]+)/g)].map((m) => inspireStyleNorm(m[1] !== undefined ? m[1] : m[2])).filter(Boolean);
+  if (!words.length) return () => true;
+  return (p) => {
+    const all = [p.title, (p.authors || []).join(" "), p.id, p.doi, p.journal ? p.journal.name + " " + (p.journal.year || "") : "", (p.tags || []).join(" "), p.noteText]
+      .map(inspireStyleNorm).join("\n");
+    return words.every((w) => all.includes(w));
+  };
+}

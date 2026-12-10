@@ -33,7 +33,7 @@
       check("while AI is not used, everything below the switch is folded away", $("ai-details").hidden && !$("ai-consent").closest("[hidden]"));
       {
         const text = $("ai-consent").parentElement.textContent;
-        check("the notice names everything the profile sends (name, INSPIRE ID, own papers, topics, previous profile, reactions) and paid extra usage", [T("my name", "私の名前"), "INSPIRE", T("topics", "テーマ"), T("previous profile", "以前のプロフィール"), T("Interested / Not interested", "興味あり/なし"), T("extra usage", "追加利用")].every((w) => text.includes(w)), text);
+        check("the notice names everything the profile sends (name, INSPIRE ID, own papers, topics, previous profile, reactions) and paid extra usage", [T("my name", "私の名前"), "INSPIRE", T("topics", "テーマ"), T("previous profile", "以前のプロフィール"), T("my answers about papers (interested, partly, not)", "論文への回答(合う・少し・合わない)"), T("extra usage", "追加利用")].every((w) => text.includes(w)), text);
         const stale = { enabled: true, consent: { version: AI_CONSENT_VERSION - 1, at: "2026-10-01T00:00:00Z" } };
         check("an agreement to the earlier text no longer counts (the user is asked again)", !aiConsentGiven(stale));
       }

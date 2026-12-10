@@ -61,7 +61,7 @@
       const cancel = [...bar.querySelectorAll("button")].find((b) => b.textContent === T("Cancel", "キャンセル"));
       check("while it runs there is a Cancel button (and no second rank button)", !!cancel && !rankBtn());
       const line = document.querySelector(".status-line");
-      check("while it runs the status line says which model and effort are used, once: the bar itself holds only Cancel", line.textContent.includes("Haiku 5.5") && line.textContent.includes("medium") && line.textContent.includes(T("Ranking with the AI", "AIで並べ替えています")) && !bar.textContent.includes("Haiku") && !bar.textContent.includes(T("Ranking with the AI", "AIで並べ替えています")), line.textContent + " | " + bar.textContent);
+      check("while it runs the status line says which model and effort are used, once: the bar itself holds only Cancel", line.textContent.includes("Haiku 5.5") && line.textContent.includes("medium") && line.textContent.includes(T("with the AI (", "AIで並べ替えています")) && !bar.textContent.includes("Haiku") && !bar.textContent.includes(T("with the AI (", "AIで並べ替えています")), line.textContent + " | " + bar.textContent);
       cancel.click(); await sleep(150); hang = false;
       check("Cancel stops it, nothing is scored", lastPort.closed && $("msg").textContent.includes(T("Cancelled", "中止")) && rankBtn() && connects === 2);
 
@@ -73,7 +73,7 @@
       check("the list is ordered by score; the unscored paper comes last", titles().join("|") === "Dark energy sums|Newest on strings|Yesterday's lattice", titles().join("|"));
       check("scores are never shown", !/\b(90|50|99)\b/.test($("list").textContent));
       check("in this order each paper shows its date instead of day headings", !document.querySelector("#list .day") && document.querySelector("#list .paper .meta").textContent.includes("2026-10-08"));
-      check("the result says how many were ranked and that one got no score", $("msg").textContent.includes(T("Ranked 2 papers", "2件を並べ替えました")) && $("msg").textContent.includes(T("1 papers got no score", "1件は採点されませんでした")), $("msg").textContent);
+      check("the result says how many were ranked and that one got no score", $("msg").textContent.includes(T("ranked 2 papers", "2件を並べ替えました")) && $("msg").textContent.includes(T("1 papers got no score", "1件は採点されませんでした")), $("msg").textContent);
       check("the button now offers only the one left", rankBtn() && rankBtn().textContent.includes(T("Rank 1 papers", "AIで1件")), rankBtn() && rankBtn().textContent);
       const log = (await getAiUsage()).slice(-1)[0];
       check("the run is in the usage log", log.kind === "rank" && log.items === 3 && log.tokens === 3062 && log.ok, JSON.stringify(log));

@@ -3,7 +3,8 @@ const fs = require("fs"), vm = require("vm"), assert = require("assert"), path =
 const ext = path.join(__dirname, "..", "extension");
 let nextFetch = null;
 const ctx = vm.createContext({ console, encodeURIComponent, Number, String, Array, Object, Math, Promise, Error, TypeError, AbortController, setTimeout, clearTimeout,
-  tr: (key, vars) => key + (vars ? JSON.stringify(vars) : ""), fetch: (url, opts) => nextFetch(url, opts) });
+  tr: (key, vars) => key + (vars ? JSON.stringify(vars) : ""), noteRequest: () => {},
+  failureText: (host, status) => (Number(status) === 403 ? "net.refused" : Number(status) >= 500 ? "net.server" : null), fetch: (url, opts) => nextFetch(url, opts) });
 vm.runInContext(fs.readFileSync(path.join(ext, "inspire.js"), "utf8"), ctx, { filename: "inspire.js" });
 const g = (name) => vm.runInContext(name, ctx);
 const results = [];
@@ -59,7 +60,7 @@ async function test(name, fn) { try { await fn(); results.push("ok   " + name); 
     const expect = async (answer, text) => { nextFetch = answer; await assert.rejects(() => fetchInspire("q", 1), (e) => e.message.startsWith(text) || (assert.fail(e.message), false)); };
     await expect(async () => ({ ok: false, status: 429, json: async () => ({}) }), "prof.err.ratelimit");
     await expect(async () => ({ ok: false, status: 400, json: async () => ({}) }), "inspire.err.status{\"status\":400}");
-    await expect(async () => ({ ok: false, status: 503, json: async () => ({}) }), "inspire.err.status{\"status\":503}");
+    await expect(async () => ({ ok: false, status: 503, json: async () => ({}) }), "net.server");
     await expect(async () => ({ ok: true, status: 200, json: async () => { throw new Error("x"); } }), "inspire.err.format");
     await expect(async () => { throw new TypeError("Failed to fetch"); }, "inspire.err.network");
     await expect(async () => { const e = new Error("aborted"); e.name = "AbortError"; throw e; }, "inspire.err.timeout");

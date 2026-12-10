@@ -93,6 +93,10 @@ const paper = (id, published, extra = {}) => ({ id, version: "v1", title: "Title
     same(Object.keys(store.aiScores.scores), ["d"], "a new profile starts a new cache");
   });
 
+  await test("scores are kept as long as the chosen announcement days stay listed", async () => {
+    const days = g("rankScoreDays");
+    same([days(undefined), days(5), days(10), days(20)], [14, 14, 21, 35]);
+  });
   await test("the latest announcement (deadline 14:00 US Eastern on weekdays)", async () => {
     const at = (t) => new Date(g("announcementStart")(t)).toISOString();
     same(at("2026-10-07T17:00:00Z"), "2026-10-06T18:00:00.000Z", "Wednesday: from Tuesday 14:00 EDT");

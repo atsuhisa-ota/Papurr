@@ -26,7 +26,8 @@
     const l = { msg: [], disc: [] };
     const p = { sent: null, closed: false, onMessage: { addListener: (f) => l.msg.push(f) }, onDisconnect: { addListener: (f) => l.disc.push(f) },
       postMessage(m) { p.sent = m; if (!hang) setTimeout(() => l.msg.forEach((f) => f(nextReply)), 20); },
-      disconnect() { p.closed = true; l.disc.forEach((f) => f()); } };
+      disconnect() { p.closed = true; l.disc.forEach((f) => f()); },
+      answer() { l.msg.forEach((f) => f(nextReply)); } };
     return (lastPort = p);
   };
   fakeDir.put("2610.00002.md", "## Notes\n\nmy note\n"); // a paper with a note: a reason is written into it

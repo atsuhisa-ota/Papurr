@@ -42,9 +42,10 @@ function parseInspireAuthorId(text) {
 }
 
 async function inspireJson(url) {
-  const res = await fetch(url);
+  const res = await fetchTimed(url);
+  noteRequest("inspirehep.net", res.status);
   if (res.status === 429) throw new Error(tr("prof.err.ratelimit"));
-  if (!res.ok) throw new Error(tr("prof.err.inspire", { status: res.status }));
+  if (!res.ok) throw new Error(failureText("INSPIRE", res.status) || tr("prof.err.inspire", { status: res.status }));
   return res.json();
 }
 
@@ -103,7 +104,7 @@ function paperLine(p, level) {
 }
 
 // papers: the papers to read (new ones when updating); previous: the profile being updated, or null;
-// reactions: [{ id, title, value }] the user's recent "interested" / "not interested".
+// reactions: [{ id, title, value }] the user's recent "interested" / "some" (partly) / "not" answers.
 function buildProfilePrompt({ author, papers, level, add, exclude, previous, reactions }) {
   const list = (items) => (items.length ? items.map(oneLine).join("; ") : "(none)");
   const lines = [
@@ -120,7 +121,8 @@ function buildProfilePrompt({ author, papers, level, add, exclude, previous, rea
   if (previous) lines.push("", "<<<PREVIOUS PROFILE", oneLine(previous.summary), "Keywords: " + previous.keywords.map(oneLine).join("; "), ">>>");
   if (reactions && reactions.length) {
     const named = (value) => reactions.filter((r) => r.value === value).map((r) => "arXiv:" + r.id + " " + oneLine(r.title));
-    lines.push("", "<<<RECENT REACTIONS", "Interested in: " + list(named("interested")), "Not interested in: " + list(named("not")), ">>>");
+    const partly = named("some");
+    lines.push("", "<<<RECENT REACTIONS", "Interested in: " + list(named("interested")), ...(partly.length ? ["Only partly interested in: " + list(partly)] : []), "Not interested in: " + list(named("not")), ">>>");
   }
   lines.push(
     "",
@@ -148,7 +150,7 @@ function sanitizeProfile(raw) {
   const s = raw.settings || {};
   const feedback = {};
   for (const [id, f] of Object.entries(raw.feedback && typeof raw.feedback === "object" ? raw.feedback : {}).slice(0, 5000)) {
-    if (ARXIV_ID.test(id) && f && (f.v === "interested" || f.v === "not") && typeof f.at === "string") feedback[id] = { v: f.v, at: f.at.slice(0, 30), t: typeof f.t === "string" ? f.t.slice(0, 200) : "" };
+    if (ARXIV_ID.test(id) && f && (f.v === "interested" || f.v === "some" || f.v === "not") && typeof f.at === "string") feedback[id] = { v: f.v, at: f.at.slice(0, 30), t: typeof f.t === "string" ? f.t.slice(0, 200) : "" };
   }
   return {
     schema: PROFILE_SCHEMA,

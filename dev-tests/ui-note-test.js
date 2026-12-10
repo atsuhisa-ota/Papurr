@@ -75,6 +75,17 @@
       await chrome.storage.local.set({ ai: { ...st, outputLang: "" } }); await sleep(200);
       return;
     }
+    if (id === "2301.00012" && q.has("new")) { // "Make a note" in Today's arXiv for a paper that is not saved
+      const e = idx()["2301.00012"];
+      check("a new note for an unsaved paper: the entry has the note and no PDF", !!e && Object.keys(e.versions).length === 0 && e.note === "2301.00012.md" && e.title === "Reason paper" && fakeDir.text("2301.00012.md") !== null && connects === 0, JSON.stringify(e) + msg());
+      const panel = $("#reason-panel");
+      if (q.has("ai")) {
+        check("why recommended can be made here, in two steps: nothing is asked yet", visible(panel) && panel.querySelectorAll("button").length === 1 && connects === 0, panel.textContent);
+        panel.querySelector("button").click(); await sleep(5000);
+        check("the first click gets the abstract and shows the button with the estimate; still no AI", panel.querySelectorAll("button").length === 1 && panel.querySelector("button").textContent.length > 0 && connects === 0, panel.textContent);
+      } else check("without AI no such offer", !visible(panel));
+      return;
+    }
     if (id === "2301.00012" && q.has("summarize")) {
       check("a paper not in the library: shown from arXiv, nothing written yet, the estimate shown", $("#paper-title").textContent === "Reason paper" && !idx()["2301.00012"] && fakeDir.text("2301.00012.md") === null && $("#summary-panel").textContent.includes("arXiv:2301.00012v1") && $("#paper-links").textContent.includes(T("PDF not saved", "PDF未保存")) && $("#mine").hidden, $("#summary-panel").textContent);
       nextReply = { ok: true, result: { summary: "### Gist\n\nA summary made before the PDF was saved." }, usage: { input_tokens: 9000, output_tokens: 800 }, durationMs: 9000, models: ["claude-haiku-5-5"] };

@@ -34,6 +34,10 @@
         <option value="zh" data-i18n="lang.zh">简体中文</option>
       </select>
       <select id="theme" data-i18n-title="theme.label" title="Colour theme"></select>
+      <select id="ui-edition" data-i18n-title="opt.ui" title="Interface">
+        <option value="new" data-i18n="opt.ui.new">Interface: new</option>
+        <option value="legacy" data-i18n="opt.ui.legacy">Interface: legacy</option>
+      </select>
     </div>
   </section>
 
@@ -62,6 +66,13 @@
     <div id="helper-setup" class="status"></div>
   </section>
 
+  <section id="app-section" hidden>
+    <h3 data-i18n="opt.app">Launch as an app (Mac)</h3>
+    <div data-i18n="app.desc">Creates Papurr.app in your Applications folder. It opens Papurr in a window of its own, without tabs, and keeps its icon in the Dock. Papurr itself still runs in Chrome. Needs the helper program.</div>
+    <div class="inline-row"><button id="make-app" data-i18n="app.make">Create Papurr.app</button></div>
+    <div id="app-status" class="status"></div>
+  </section>
+
   <section>
     <h3><span data-i18n="opt.today">Today's arXiv</span> <a class="help-link" href="help.html#today" data-i18n-title="help.open.tip" title="Help on this section">?</a></h3>
     <div data-i18n="today.cats.desc">Choose the arXiv categories to follow. The Today's arXiv page lists their latest papers with abstracts.</div>
@@ -71,7 +82,14 @@
       <button id="add-cat" data-i18n="today.cats.add">Add</button>
     </div>
     <div id="cat-status" class="status"></div>
+    <div class="inline-row"><label for="today-keep" data-i18n="today.keep">Announcement days to keep</label><select id="today-keep"></select></div>
+    <div id="storage-use" class="status"></div>
+    <div class="status" data-i18n="today.keep.note">Kept in the browser (limited space): with many categories the oldest days may be dropped.</div>
     <p><label><input type="checkbox" id="today-notify"> <span data-i18n="today.notify">Notify me when a new announcement is out</span></label></p>
+    <div id="notify-extras" hidden>
+      <button id="notify-test" class="mini" data-i18n="today.notify.test">Test notification</button>
+      <div id="notify-last" class="status"></div>
+    </div>
     <div id="notify-status" class="status"></div>
   </section>
 
@@ -179,6 +197,33 @@
     </div>
   </section>
 
+  <section>
+    <h3><span data-i18n="opt.update">Updates</span> <a class="help-link" href="help.html#update" data-i18n-title="help.open.tip" title="Help on this section">?</a></h3>
+    <label><input type="checkbox" id="update-check"> <span data-i18n="update.check">Tell me when a new version is out</span></label>
+    <div class="status" data-i18n="update.check.desc">Once a day, Papurr reads the version number published on GitHub. Nothing about you or your papers is sent; nothing is installed by itself.</div>
+    <div id="update-notice" class="status" hidden></div>
+  </section>
+
+  <section id="problem-section">
+    <h3><span data-i18n="opt.problem">Report a problem</span> <a class="help-link" href="help.html#problem" data-i18n-title="help.open.tip" title="Help on this section">?</a></h3>
+    <div data-i18n="diag.desc">Copies what is needed to look into a problem. No paper titles, numbers, notes or folder paths are included, and nothing is sent.</div>
+    <p><button id="diag-copy" data-i18n="diag.button">Copy diagnostic information</button></p>
+    <div id="diag-status" class="status"></div>
+    <textarea id="diag-out" rows="10" readonly hidden></textarea>
+  </section>
+
+  <section id="dev-section" hidden>
+    <h3><span data-i18n="opt.dev">For developers</span> <a class="help-link" href="help.html#developers" data-i18n-title="help.open.tip" title="Help on this section">?</a></h3>
+    <label><input type="checkbox" id="dev-mode"> <span data-i18n="dev.enable">Show the command that starts your AI command-line tool in Papurr's folder</span></label>
+    <div id="dev-platform" class="status" data-i18n="dev.win" hidden>Not available on Windows.</div>
+    <div id="dev-body" hidden>
+      <div class="status" data-i18n="dev.desc">A line to paste into a terminal, to ask about a problem or to change Papurr.</div>
+      <div class="inline-row"><label for="dev-command" data-i18n="ai.command">AI command</label><select id="dev-command"><option>claude</option><option>codex</option><option>kimi</option></select><select id="dev-session"><option value="new" data-i18n="dev.new">New session</option><option value="resume" data-i18n="dev.resume">Continue an earlier session</option></select></div>
+      <div id="dev-status" class="status"></div>
+      <div class="inline-row"><code id="dev-line"></code><button id="dev-copy" class="mini" data-i18n="dev.copy">Copy</button></div>
+    </div>
+  </section>
+
   <footer class="ai-credit" data-i18n="opt.aicredit">Designed by Atsuhisa Ota · Implemented by AI (Claude)</footer>
   <div class="ai-credit" id="app-version"></div>
 
@@ -189,6 +234,7 @@
   <script src="ai-ui.js"></script>
   <script src="profile.js"></script>
   <script src="profile-ui.js"></script>
+  <script src="diagnostics.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

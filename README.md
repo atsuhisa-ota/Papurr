@@ -28,15 +28,16 @@ first and then opened. Projects become tags, not copies.
 
 ## Features
 
-- **arXiv and journal versions side by side** (also papers that exist only as journal articles, and old NASA ADS scans)
-- **Library page**: search, sorting, filters, tags, links to arXiv / INSPIRE / NASA ADS
-- **A note for each paper** (a Markdown file in the folder; formulas are shown typeset)
-- **Bring in the PDFs you already have**: Papurr reads them, and renames and adds only those you approve
-- **Today's arXiv**: the latest papers of the categories you follow, with abstracts; an optional notification when a new announcement is out
-- **INSPIRE search**: search INSPIRE's database through its API; save a result with one click
-- **AI features (optional)**: with your own Claude, ChatGPT or Kimi Code plan, rank Today's arXiv by relevance to your
-  research, explain why a paper is recommended, translate and summarize
-- **Works with cloud-synced folders**; English, Japanese and Simplified Chinese interface; colour themes
+- **arXiv and journal versions side by side**
+- **Library**: search, sorting, tags; INSPIRE search, references, citing papers and BibTeX in the same place
+- **Add from a reading list**: paste an AI chat's answer as it is, check, save
+- **Today's arXiv**: new papers with abstracts, earlier days on a calendar; follow authors; a reading list; optional notification
+- **A note for each paper** (Markdown, with formulas)
+- **Bring in the PDFs you already have**
+- **AI features (optional)**: ranking, reasons, translation and summaries with your own plan
+- **Works with cloud-synced folders**: the library, notes, followed authors and most settings are shared by your computers
+- **Papurr.app (Mac, optional)**: Papurr in a window of its own
+- English, Japanese and Simplified Chinese; colour themes
 
 ## Install
 
@@ -64,13 +65,13 @@ repository's files. To update later, ask in a chat opened in the same folder: "P
 2. Open `chrome://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and choose the `extension` folder of this repository.
 4. Click Papurr's toolbar icon: the library opens. Open **Settings** (top right) and **choose your papers folder**.
-5. For an external PDF app, "Show in folder" or the AI features, register the helper once on each computer (Python 3
+5. For an external PDF app, "Show in folder", Papurr.app (Mac) or the AI features, register the helper once on each computer (Python 3
    is needed), then restart Chrome:
    - Mac: double-click `native/Install helper (Mac).command`
    - Windows: double-click `native\Install helper (Windows).bat`
    - Linux: run `python3 native/install.py` in this folder (use Chrome from Google's .deb / .rpm package; a snap or
      Flatpak Chrome cannot start the helper)
-6. To update: `git pull`, then press Papurr's update button on `chrome://extensions` and reload any open tabs. To hear about new versions, use **Watch → Custom → Releases** on the GitHub page. Settings and Help show the installed version.
+6. To update: `git pull`, then press Papurr's update button on `chrome://extensions` and reload any open tabs. To hear about new versions, switch on **Settings → Updates**, or use **Watch → Custom → Releases** on the GitHub page. Settings and Help show the installed version.
 
 ## Notes
 - **If your papers folder is synced by a cloud service, check yourself that syncing has finished.** Papurr does not check

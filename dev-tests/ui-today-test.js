@@ -26,16 +26,21 @@
       check("the count says what that day had, and that it is an estimate", document.getElementById("msg").textContent.includes(T("2 new, 1 cross-lists", "新着 2件、クロスリスト 1件")) && document.getElementById("msg").textContent.includes(T("estimated from submission times", "投稿時刻からの推定")), document.getElementById("msg").textContent);
       chips()[1].click(); await sleep(100); chips()[3].click(); await sleep(100);
       check("then it is kept: choosing it again asks nothing", requests.length === before + 1 && items().length === 3);
+      await chrome.storage.local.set({ todayDays: 10 }); await sleep(200);
+      check("with 10 days kept (Settings) the row offers the latest and the 9 days before it", chips().length === 10, chips().length);
+      await chrome.storage.local.set({ todayDays: 5 }); await sleep(200);
+      const many = Array.from({ length: 25 }, (_, i) => ({ date: "2026-09-" + String(i + 1).padStart(2, "0"), categories: i % 2 ? ["a"] : ["b"] }));
+      check("keeping fewer days drops the oldest of each choice of categories", trimAnnouncements(many, 5).length === 10 && trimAnnouncements(many, 5).every((h) => h.date >= "2026-09-16"));
       chips()[0].click(); await sleep(300);
       check("Latest goes back to the latest list (from the short-term cache: no request)", items().length === 3 && requests.length === before + 1 && chips()[0].classList.contains("selected"), items().length + " " + requests.length);
     } else if (q.has("bare")) {
       await sleep(3800); // (a feed without details: then the details of the announced papers by id, after arXiv's pause)
       check("a feed without details: the details are asked from the API by id (replacements not)", requests.length === 2 && requests[1].includes("id_list=2610.00003,2610.00001,2610.00002") && !requests[1].includes("2609.00500") && items().length === 3, requests.join("|"));
     } else if (q.has("busy")) {
-      await sleep(4000); // (the feed is refused, then the listing after arXiv's pause)
+      await sleep(7000); // (the feed is refused at both addresses, then the listing, each after arXiv's pause)
       check("arXiv asking to slow down (429) is explained in plain words", document.getElementById("msg").textContent.includes(T("limiting requests", "制限しています")) && document.getElementById("msg").textContent.includes("429"), document.getElementById("msg").textContent);
     } else if (q.has("fail")) {
-      await sleep(3800); // (the feed fails, then the listing after arXiv's pause)
+      await sleep(7000); // (the feed fails at both addresses, then the listing, each after arXiv's pause)
       check("a failed request is explained", document.getElementById("msg").textContent.includes("503"), document.getElementById("msg").textContent);
     } else if (q.has("bigday")) {
       await sleep(7500); // (empty feed, then two pages of the listing, with arXiv's pause between requests)
@@ -71,7 +76,7 @@
       check("and stops when it is done", !document.body.classList.contains("busy") && document.querySelector(".busy-label").textContent === "" && items().length === 3 && !document.querySelector("#list .loading"));
     } else {
       await sleep(800);
-      check("one request: arXiv's feed of the latest announcement for all followed categories (its details are enough; the API is not asked)", requests.length === 1 && requests[0] === "https://export.arxiv.org/rss/hep-th+astro-ph.CO", requests.join("|"));
+      check("one request: arXiv's feed of the latest announcement for all followed categories (its details are enough; the API is not asked)", requests.length === 1 && requests[0] === "https://rss.arxiv.org/rss/hep-th+astro-ph.CO", requests.join("|"));
       check("the announced papers are listed (new and cross-lists, also one submitted before the deadline), replacements are not", items().length === 3, items().length);
       check("the count is arXiv's count of the announcement, with its date, and says replacements are not listed", document.getElementById("msg").textContent.includes(T("3 papers announced on", "公開分 3件")) && document.getElementById("msg").textContent.includes(T("2 new, 1 cross-lists", "新着 2件、クロスリスト 1件")) && document.getElementById("msg").textContent.includes(T("1 replacements", "改訂版 1件")) && document.getElementById("msg").textContent.includes("2026"), document.getElementById("msg").textContent);
       const first = items()[0];

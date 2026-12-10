@@ -31,7 +31,7 @@ const inspireUrl = (hit) => (hit.recid ? "https://inspirehep.net/literature/" + 
 async function loadLibrary() {
   try {
     const dir = await loadDir();
-    if (!dir || (await dir.queryPermission({ mode: "readwrite" })) !== "granted") return;
+    if (!dir || (await folderPermission(dir)) !== "granted") return;
     const index = await readIndex(dir);
     savedIds = new Set();
     savedDois = new Map();
@@ -230,9 +230,9 @@ async function addHit(hit) {
   let granted = false;
   try {
     const dir = await loadDir();
-    granted = !!dir && (await dir.queryPermission({ mode: "readwrite" })) === "granted";
+    granted = !!dir && (await folderPermission(dir)) === "granted";
   } catch (e) {}
-  await chrome.tabs.create({ url: "open.html?id=" + encodeURIComponent(hit.arxiv) + "&save=1&quiet=1", active: !granted });
+  await saveInBackground({ id: hit.arxiv }, granted);
 }
 
 // "In library": bring the library tab forward with the paper highlighted (or open the library on it).

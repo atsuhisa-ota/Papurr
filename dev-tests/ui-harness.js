@@ -23,10 +23,15 @@ const __changed = (changes) => __listeners.forEach((f) => f(changes, "local"));
 const __lang = new URLSearchParams(location.search).get("lang");
 if (__lang) __store.language = __lang;
 window.chrome = {
-  storage: { local: { get: async (k) => (typeof k === "string" ? { [k]: __store[k] } : Array.isArray(k) ? Object.fromEntries(k.map((x) => [x, __store[x]])) : {}), set: async (o) => { Object.assign(__store, o); __changed(Object.fromEntries(Object.keys(o).map((k) => [k, { newValue: o[k] }]))); }, remove: async (k) => { delete __store[k]; __changed({ [k]: { newValue: undefined } }); } }, onChanged: { addListener: (f) => __listeners.push(f) } },
-  runtime: { getManifest: () => ({ version: "9.8.7" }), getPlatformInfo: async () => ({ os: new URLSearchParams(location.search).get("os") || "mac" }), connectNative: (host) => (window.fakeConnect ? window.fakeConnect(host) : (() => { throw new Error("no helper"); })()), sendNativeMessage: async (host, msg) => { (window.helperCalls = window.helperCalls || []).push(msg); return window.helperReply ? window.helperReply(msg) : { ok: true }; } },
+  storage: { local: { getBytesInUse: async () => (new URLSearchParams(location.search).has("fullstorage") ? 9961472 : JSON.stringify(__store).length), QUOTA_BYTES: 10485760, get: async (k) => (typeof k === "string" ? { [k]: __store[k] } : Array.isArray(k) ? Object.fromEntries(k.map((x) => [x, __store[x]])) : {}), set: async (o) => { Object.assign(__store, o); __changed(Object.fromEntries(Object.keys(o).map((k) => [k, { newValue: o[k] }]))); }, remove: async (k) => { for (const x of [].concat(k)) { delete __store[x]; __changed({ [x]: { newValue: undefined } }); } } }, onChanged: { addListener: (f) => __listeners.push(f) } },
+  windows: { getCurrent: async () => ({ id: 7 }), update: async (id, b) => { (window.windowUpdates = window.windowUpdates || []).push([id, b]); } }, runtime: { onMessage: { addListener: (f) => (window.messageListeners = window.messageListeners || []).push(f) }, sendMessage: async (m) => { (window.sentMessages = window.sentMessages || []).push(m); }, id: "abcdefghijklmnopabcdefghijklmnop", getManifest: () => ({ version: "9.8.7" }), getPlatformInfo: async () => ({ os: new URLSearchParams(location.search).get("os") || "mac" }), connectNative: (host) => (window.fakeConnect ? window.fakeConnect(host) : (() => { throw new Error("no helper"); })()), sendNativeMessage: async (host, msg) => { (window.helperCalls = window.helperCalls || []).push(msg); return window.helperReply ? window.helperReply(msg) : { ok: true }; } },
   tabs: { getCurrent: async () => null },
 };
+// ?stall: the browser never answers about the folder (ui-stall-test.js)
+if (new URLSearchParams(location.search).has("stall")) {
+  window.PAPURR_WAITS = { permission: 600, diag: 600 };
+  FakeDir.prototype.queryPermission = () => new Promise(() => {});
+}
 window.fakeDir = new FakeDir();
 window.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 window.results = [];
@@ -39,7 +44,9 @@ window.entry = (title, extra = {}) => ({ title, authors: ["Ann Smith"], authorCo
 // A plain in-page lock with the same behavior (one holder at a time) is used instead.
 (() => {
   const chains = {}; // one queue per lock name, like navigator.locks
-  Object.defineProperty(navigator, "locks", { configurable: true, value: { request: (name, a, b) => { const fn = b || a; const r = (chains[name] || Promise.resolve()).then(fn); chains[name] = r.catch(() => {}); return r; } } });
+  const held = new Map();
+  const run = (name, fn) => async () => { held.set(name, (held.get(name) || 0) + 1); try { return await fn(); } finally { held.set(name, held.get(name) - 1); } };
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request: (name, a, b) => { const fn = b || a; const r = (chains[name] || Promise.resolve()).then(run(name, fn)); chains[name] = r.catch(() => {}); return r; }, query: async () => ({ held: [...held].filter(([, n]) => n > 0).map(([name]) => ({ name })), pending: [] }) } });
 })();
 // BroadcastChannel goes through the browser process too, and its messages may arrive after the virtual clock has run on.
 // An in-page channel with the same behavior (every other open channel of the same name hears a message) is used instead.

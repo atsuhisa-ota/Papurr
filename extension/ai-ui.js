@@ -106,7 +106,7 @@ function aiRenderStatus(status, settings, os) {
 async function aiRenderUsage() {
   const box = aiEl("ai-usage");
   box.textContent = "";
-  const log = await getAiUsage();
+  const log = await getAiUsageShown();
   const title = aiNode("h4", "");
   title.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 13l4-4M12 5V3"/></svg>'; // (fixed markup: the icon)
   title.append(aiNode("span", "", tr("ai.usage.title")));
@@ -119,7 +119,7 @@ async function aiRenderUsage() {
   box.append(aiNode("div", "status", tr("ai.usage.week", { runs: week.runs, tokens: week.tokens.toLocaleString() })));
   const list = aiNode("ul", "status");
   for (const e of log.slice(-10).reverse()) {
-    const result = e.ok ? tr("ai.usage.ok") : e.code === "cancelled" ? tr("ai.usage.cancelled") : tr("ai.usage.failed");
+    const result = e.ok ? tr("ai.usage.ok") : e.code === "cancelled" ? tr("ai.usage.cancelled") : e.code === "running" ? tr("ai.usage.running") : e.code === "interrupted" ? tr("ai.usage.interrupted") : tr("ai.usage.failed");
     const kind = AI_KIND_KEYS[e.kind] ? tr(AI_KIND_KEYS[e.kind]) : e.kind;
     list.append(aiNode("li", "", tr("ai.usage.row", { time: new Date(e.at).toLocaleString(dateLocale()), kind, items: e.items, tokens: (e.tokens || 0).toLocaleString(), result })));
   }

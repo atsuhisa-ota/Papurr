@@ -59,6 +59,7 @@ async function saveTranslation(id, lang, t, now = Date.now()) {
   const all = await getTranslations(now);
   all[id] = { ...(all[id] || {}), [lang]: t };
   await chrome.storage.local.set({ aiTranslations: all });
+  syncAiCacheSoon();
   return all;
 }
 

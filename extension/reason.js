@@ -74,6 +74,7 @@ async function saveReason(id, lang, reason, now = Date.now()) {
   const reasons = await getReasons(now);
   reasons[id] = { ...(reasons[id] || {}), [lang]: reason };
   await chrome.storage.local.set({ aiReasons: reasons });
+  syncAiCacheSoon();
   return reasons;
 }
 
@@ -93,7 +94,7 @@ async function writeReasonsToNote(dir, id, byLang) {
 // The abstract of an arXiv paper (for a reason asked from the note page, where no abstract is at hand). Uses no quota.
 async function fetchArxivPaper(id) {
   const res = await arxivApiFetch(arxivIdListUrl([id]));
-  if (!res.ok) throw arxivError(res.status);
+  if (!res.ok) throw arxivError(res);
   const found = parseArxivListing(await res.text()).find((p) => p.id === id);
   if (!found) throw new Error(tr("reason.noabstract"));
   return found;

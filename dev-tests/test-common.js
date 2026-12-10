@@ -107,6 +107,12 @@ const E = (extra = {}) => ({ title: "T", authors: ["A B"], authorCount: 1, added
     pauses.length = 0;
     await g("arxivApiFetch")("e");
     assert.ok(pauses[0] <= 3000);
+    const answer = (status, body) => ({ status, ok: status === 200, clone: () => ({ text: async () => body }) });
+    ctx.fetch = async () => answer(403, "Rate exceeded.\n");
+    assert.strictEqual((await g("arxivApiFetch")("f")).rateLimited, true, "403 + Rate exceeded is marked");
+    assert.strictEqual(store.netLog[store.netLog.length - 1].what, "403 rate exceeded");
+    ctx.fetch = async () => answer(403, "<html>Forbidden</html>");
+    assert.strictEqual((await g("arxivApiFetch")("g")).rateLimited, false, "another 403 stays a refusal");
     ctx.Date.now = realNow;
     delete ctx.arxivPause; delete ctx.fetch;
     vm.runInContext("function arxivPause(ms) { return wait(ms); }", ctx);
@@ -556,6 +562,97 @@ const E = (extra = {}) => ({ title: "T", authors: ["A B"], authorCount: 1, added
     assert.deepStrictEqual([none.date, none.count], ["2026-10-05", 0]);
     assert.deepStrictEqual(count("<html>maintenance</html>"), { date: "", count: 0 });
     assert.strictEqual(count(feed("garbage", [item("2610.1", "new")])).date, "");
+  });
+  await test("failed requests: 403 / 5xx / 429 get their own plain sentence; the request log keeps site + answer only, at most 40", async () => {
+    const err = (st) => g("arxivError")(st).message;
+    assert(/refuses/i.test(err(403)) || /403/.test(err(403)), err(403));
+    assert.notStrictEqual(err(403), err(404));
+    assert.notStrictEqual(err(500), err(404));
+    assert.notStrictEqual(err(429), err(404));
+    const limited = g("arxivError")({ status: 403, rateLimited: true });
+    assert.ok(limited.rateLimited && limited.status === 403 && limited.message !== err(403), "Rate exceeded is a request to slow down, not a refusal");
+    delete store.netLog;
+    for (let i = 0; i < 45; i++) await g("noteRequest")("export.arxiv.org", i === 44 ? "403" : 200);
+    assert.strictEqual(store.netLog.length, 40);
+    assert.deepStrictEqual(Object.keys(store.netLog[39]).sort(), ["at", "host", "what"]);
+    assert.strictEqual(store.netLog[39].what, "403");
+  });
+  await test("where the connection stops: offline / no internet / arXiv unreachable / API unreachable / refused / busy / fine", async () => {
+    const v = g("connectionVerdict");
+    const base = { online: true, inspire: "200", arxiv: "200", api: "200" };
+    const cases = [
+      [{ online: false }, "net.v.offline"],
+      [{ inspire: "network", arxiv: "timeout" }, "net.v.nointernet"],
+      [{ arxiv: "network" }, "net.v.arxivunreach"],
+      [{ api: "network" }, "net.v.apiunreach"],
+      [{ api: "403" }, "net.v.refused"],
+      [{ api: "403", limited: true }, "net.v.busy"],
+      [{ api: "429" }, "net.v.busy"],
+      [{ api: "503" }, "net.v.busy"],
+      [{ api: "502" }, "net.v.server"],
+      [{}, "net.v.ok"],
+      [{ api: "404" }, "net.v.other"],
+    ];
+    for (const [change, want] of cases) assert.strictEqual(v({ ...base, ...change }), want, JSON.stringify(change));
+  });
+  await test("papers read back from storage: wrong kinds are repaired, a paper without a number is dropped, a number counts once", async () => {
+    const out = g("sanitizePapers")([
+      { id: "2610.1", title: 5, authors: "Ann", categories: ["hep-th", 3], published: null, authorCount: "x", names: ["A", 1] },
+      { id: "2610.1", title: "again" }, { title: "no number" }, null, "text", { id: "", title: "empty number" },
+      { id: "2610.2", title: "ok", authors: ["B"], categories: ["gr-qc"], published: "2026-10-07T00:00:00Z", authorCount: 2, version: "v2", announce: "new", latest: true },
+    ]);
+    assert.strictEqual(out.length, 2);
+    assert.deepStrictEqual([out[0].title, out[0].authors, out[0].categories, out[0].published, out[0].authorCount, out[0].names], ["", [], ["hep-th"], "", 0, ["A"]]);
+    assert.deepStrictEqual([out[1].version, out[1].announce, out[1].latest, out[1].authorCount], ["v2", "new", true, 2]);
+    assert.deepStrictEqual(g("sanitizePapers")(undefined), []);
+    assert.deepStrictEqual(g("sanitizePapers")({ not: "a list" }), []);
+  });
+  await test("an announcement is made once: the same list under a later date is the earlier day's, and is not kept twice", async () => {
+    const a = [{ id: "1" }, { id: "2" }], b = [{ id: "2" }, { id: "1" }];
+    assert.strictEqual(g("sameIdSet")(a, b), true);
+    assert.strictEqual(g("sameIdSet")(a, [{ id: "1" }]), false);
+    assert.strictEqual(g("sameIdSet")([], []), false); // (nothing in common to speak of)
+    const day = (date, ids, cats = ["hep-th"]) => ({ date, categories: cats, papers: ids.map((id) => ({ id })) });
+    const kept = [day("2026-12-02", ["1", "2"]), day("2026-12-01", ["1", "2"]), day("2026-11-30", ["3"]), day("2026-12-02", ["1", "2"], ["math.AG"]), day("2026-11-29", [])];
+    const out = g("dropRepeatedDays")(kept);
+    assert.deepStrictEqual(out.map((h) => h.date + h.categories[0]), ["2026-12-01hep-th", "2026-11-30hep-th", "2026-12-02math.AG", "2026-11-29hep-th"]);
+  });
+  await test("shared settings: a file is read defensively, the newer change wins setting by setting, a reset travels as a reset", async () => {
+    const san = g("sanitizeShared"), merge = g("mergeShared"), plan = g("planShared");
+    assert.strictEqual(san({ schema: 2, items: {} }), null);
+    assert.strictEqual(san("x"), null);
+    const clean = san({ schema: 1, items: { arxivCategories: { v: ["hep-th", 5], at: "2026-01-01" }, todayDays: { v: 10, at: "2026-01-02" }, sites: { v: ["arxiv.org"], at: "2026-01-03" }, dbLinks: { d: true, at: "2026-01-04" }, other: { v: 1, at: "x" } } });
+    assert.deepStrictEqual(Object.keys(clean.items), ["todayDays", "sites", "dbLinks"]); // (a list with a wrong entry and an unknown key are left out)
+    const icons = (template) => san({ schema: 1, items: { dbLinks: { v: [{ host: "h.example", template }], at: "2026-01-01" } } }).items.dbLinks;
+    assert.ok(icons("https://h.example/abs/{id}") && !icons("javascript:alert(1)//{id}") && !icons("http://h.example/{id}") && !icons("https://h.example/")); // (a link icon taken over from the folder must lead to an https address with the paper's number)
+    const m = merge({ schema: 1, items: { todayDays: { v: 5, at: "2026-02-01" }, sites: { v: ["a"], at: "2026-03-01" } } }, { schema: 1, items: { todayDays: { v: 20, at: "2026-02-02" }, sites: { v: ["b"], at: "2026-01-01" } } });
+    assert.deepStrictEqual([m.items.todayDays.v, m.items.sites.v[0]], [20, "a"]);
+    const file = { schema: 1, items: { todayDays: { v: 10, at: "2026-05-01" }, sites: { v: ["x.org"], at: "2026-01-01" }, dbLinks: { d: true, at: "2026-04-01" } } };
+    const local = { todayDays: 5, sites: ["y.org"], arxivCategories: ["hep-th"], dbLinks: [{ host: "h", template: "https://h.example/{id}" }] };
+    const stamps = { todayDays: "2026-04-01", sites: "2026-06-01", dbLinks: "2026-03-01" };
+    const r = plan(local, stamps, file, "2026-07-01");
+    assert.deepStrictEqual(Object.keys(r.pull).sort(), ["dbLinks", "todayDays"]); // (the file is newer for these two)
+    assert.deepStrictEqual(r.push.sites, { v: ["y.org"], at: "2026-06-01" }); // (this computer is newer)
+    assert.deepStrictEqual(r.push.arxivCategories, { v: ["hep-th"], at: "2026-07-01" }); // (a value never shared: now)
+    const reset = plan({}, { dbLinks: "2026-08-01" }, { schema: 1, items: { dbLinks: { v: [{ host: "h", template: "https://h.example/{id}" }], at: "2026-01-01" } } }, "2026-09-01");
+    assert.deepStrictEqual(reset.push.dbLinks, { d: true, at: "2026-08-01" });
+    assert.deepStrictEqual(plan({}, {}, { schema: 1, items: {} }, "2026-09-01"), { pull: {}, push: {} });
+  });
+  await test("AI results shared by the folder: read defensively; the newer entry wins; old ones go; scores follow their profile", async () => {
+    const san = g("sanitizeAiCache"), merge = g("mergeAiCache");
+    const now = Date.parse("2026-12-03T00:00:00Z");
+    const day = (n) => new Date(now - n * 86400000).toISOString();
+    assert.strictEqual(san("x"), null);
+    const clean = san({ scores: { stamp: "p1", scores: { a: { s: 3, at: day(1) }, b: { s: "x", at: day(1) } } }, reasons: { a: { en: { text: "why", at: day(2) }, ja: { text: 5, at: day(2) } } }, translations: { a: { ja: { text: "訳", at: "not a date" } } } });
+    assert.deepStrictEqual([Object.keys(clean.scores.scores), Object.keys(clean.reasons.a), Object.keys(clean.translations)], [["a"], ["en"], []]);
+    const A = { schema: 1, scores: { stamp: "p1", scores: { a: { s: 1, at: day(3), model: "" }, b: { s: 2, at: day(1), model: "" } } }, reasons: { a: { en: { text: "old", at: day(5), model: "" } } }, translations: { a: { ja: { text: "古い", at: day(40), model: "" } } } };
+    const B = { schema: 1, scores: { stamp: "p1", scores: { a: { s: 9, at: day(1), model: "m" } } }, reasons: { a: { en: { text: "new", at: day(1), model: "" } } }, translations: {} };
+    const m = merge(A, B, now);
+    assert.deepStrictEqual([m.scores.scores.a.s, m.scores.scores.b.s, m.reasons.a.en.text, Object.keys(m.translations)], [9, 2, "new", []]); // (the newer wins; 40 days old is dropped)
+    const other = { schema: 1, scores: { stamp: "p2", scores: { c: { s: 5, at: day(0), model: "" } } }, reasons: {}, translations: {} };
+    const m2 = merge(A, other, now);
+    assert.deepStrictEqual([m2.scores.stamp, Object.keys(m2.scores.scores)], ["p2", ["c"]]); // (another profile: the side with the newest score)
+    assert.deepStrictEqual(merge(m, m, now), m); // (merging again changes nothing)
   });
   console.log(results.join("\n"));
 })();

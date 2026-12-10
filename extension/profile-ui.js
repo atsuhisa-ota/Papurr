@@ -50,7 +50,7 @@ async function profRenderStatus() {
   let profile = null;
   try {
     const dir = await loadDir();
-    if (dir && (await dir.queryPermission({ mode: "readwrite" })) === "granted") profile = await readProfile(dir); // reading only
+    if (dir && (await folderPermission(dir)) === "granted") profile = await readProfile(dir); // reading only
   } catch (e) {}
   pEl("prof-create").textContent = profile ? tr("prof.update") : tr("prof.create");
   pEl("prof-rebuild").hidden = !profile;
@@ -92,7 +92,7 @@ async function profPrepare(rebuild) {
     const prompt = buildProfilePrompt({ author, papers: toRead, level: settings.level, add: settings.add, exclude: settings.exclude, previous: rebuild ? null : previous, reactions });
     const estimate = estimateRun(prompt, PROFILE_OUTPUT_TOKENS, aiCommandOf(ai));
     profPending = { dir, author, settings, papers: toRead, rebuild, previous, reactions, prompt, estimate };
-    pEl("prof-confirm-text").textContent = ai.showEstimate ? tr("prof.confirm", { n: toRead.length, tokens: estimate.total.toLocaleString() }) : tr("prof.confirm.plain");
+    pEl("prof-confirm-text").textContent = (ai.showEstimate ? tr("prof.confirm", { n: toRead.length, tokens: estimate.total.toLocaleString() }) : tr("prof.confirm.plain")) + aiTimeSuffix("profile", prompt);
     pEl("prof-confirm").hidden = false;
     if (pEl("prof-status").textContent === tr("busy.fetching")) profSay(""); // (keep a message such as "the author changed")
   } catch (e) {
@@ -127,7 +127,7 @@ async function profRun(event) {
   cancel.onclick = () => job.cancel();
   pEl("prof-status").textContent = tr("prof.working") + " ";
   pEl("prof-status").append(cancel);
-  const busy = startBusy(tr("prof.working"));
+  const busy = startBusy(tr("prof.working") + aiTimeSuffix("profile", p.prompt));
   try {
     const reply = await job.promise;
     const answer = parseProfileAnswer(reply.result);

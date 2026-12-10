@@ -63,7 +63,7 @@ function extractArxivHtml(html) {
 async function fetchFullText(id, version) {
   let res;
   try {
-    res = await fetch(arxivHtmlUrl(id, version));
+    res = await fetchTimed(arxivHtmlUrl(id, version));
   } catch (e) {
     throw new SourceError("unreachable", e.message);
   }

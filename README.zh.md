@@ -26,14 +26,16 @@ Papurr 要结束这个循环。
 
 ## 主要功能
 
-- **并排管理 arXiv 版和期刊版**(只有期刊版的论文、NASA ADS 的旧扫描版也可以)
-- **文献库页面**:搜索、排序、筛选、标签,以及指向 arXiv / INSPIRE / NASA ADS 的链接
-- **每篇论文一份笔记**(文件夹里的 Markdown 文件,公式会排版显示)
-- **导入你手头已有的 PDF**:读取内容来识别,只对你同意的文件改名并加入文献库
-- **今日 arXiv**:你关注的类别的最新论文,附摘要;有新的公布时可以通知你(可选)
-- **INSPIRE 搜索**:通过 API 搜索 INSPIRE 的数据库,一键保存结果
-- **AI 功能(可选)**:使用你自己的 Claude、ChatGPT 或 Kimi Code 套餐,按与你研究的相关度给今日 arXiv 排序,说明推荐理由,翻译并生成摘要
-- **支持云同步的文件夹**;界面有英语、日语和简体中文;多种配色主题
+- **arXiv 版与期刊版一并管理**
+- **文献库**:搜索、排序、标签;INSPIRE 检索、参考文献、被引和 BibTeX 同处可查
+- **从文献清单添加**:原样粘贴 AI 的回答,确认后保存
+- **今日 arXiv**:新论文含摘要,往日可从日历查看;可关注作者;阅读清单;可选通知
+- **每篇论文的笔记**(Markdown,支持公式)
+- **导入已有的 PDF**
+- **AI 功能(可选)**:用你自己的订阅排序、说明理由、翻译和总结
+- **支持云同步文件夹**:文献库、笔记、关注的作者和大部分设置在你的各台电脑间共享
+- **Papurr.app(Mac,可选)**:在独立窗口中使用 Papurr
+- 英语、日语、简体中文;配色主题
 
 ## 安装
 
@@ -61,11 +63,11 @@ Papurr 要结束这个循环。
 2. 打开 `chrome://extensions`,打开**开发者模式**。
 3. 点击**加载已解压的扩展程序**,选择本仓库的 `extension` 文件夹。
 4. 点击工具栏上的 Papurr 图标,文献库就会打开。打开右上角的**设置**,**选择你的论文文件夹**。
-5. 如果要使用外部 PDF 应用、"在文件夹中显示"或 AI 功能,需要在每台电脑上注册一次辅助程序(需要 Python 3),然后重启 Chrome:
+5. 如果要使用外部 PDF 应用、"在文件夹中显示"、Papurr.app(Mac)或 AI 功能,需要在每台电脑上注册一次辅助程序(需要 Python 3),然后重启 Chrome:
    - Mac:双击 `native/Install helper (Mac).command`
    - Windows:双击 `native\Install helper (Windows).bat`
    - Linux:在本文件夹中运行 `python3 native/install.py`(请使用 Google 提供的 .deb / .rpm 版 Chrome;snap 或 Flatpak 版的 Chrome 无法启动辅助程序)
-6. 更新时:先 `git pull`,然后在 `chrome://extensions` 中点击 Papurr 的更新按钮,并重新加载已打开的标签页。想收到新版本的通知,可以在 GitHub 页面使用 **Watch → Custom → Releases**。已安装的版本显示在设置和使用说明页面中。
+6. 更新时:先 `git pull`,然后在 `chrome://extensions` 中点击 Papurr 的更新按钮,并重新加载已打开的标签页。想收到新版本的通知,可以开启**设置 → 更新**,或在 GitHub 页面使用 **Watch → Custom → Releases**。已安装的版本显示在设置和使用说明页面中。
 
 ## 注意事项
 - **如果你的论文文件夹由云服务同步,请自己确认同步已经完成。** Papurr 不会检查同步状态。
